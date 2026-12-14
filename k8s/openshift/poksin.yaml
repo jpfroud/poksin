@@ -28,8 +28,13 @@ metadata:
 spec:
   replicas: 1
   revisionHistoryLimit: 2
+  minReadySeconds: 10
+  progressDeadlineSeconds: 600
   strategy:
-    type: Recreate
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: poksin
@@ -40,13 +45,22 @@ spec:
     spec:
       serviceAccountName: poksin
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 45
+      # SQLite WAL and the block volume must stay on one node throughout a rollout.
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: poksin
       securityContext:
         runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
       containers:
         - name: poksin
-          image: docker.io/jpfroud/poksin@sha256:1e842934b9a8abf568975d0c8f44b936e6e81fa5ec463b5698ac6d768cfab860
+          image: POKSIN_RELEASE_IMAGE
           imagePullPolicy: IfNotPresent
           env:
             - name: HOST
@@ -82,8 +96,13 @@ spec:
             periodSeconds: 2
             failureThreshold: 30
           readinessProbe:
-            httpGet: { path: /healthz, port: http }
-            periodSeconds: 5
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 3
+            timeoutSeconds: 2
+          lifecycle:
+            preStop:
+              exec:
+                command: ["node", "-e", "setTimeout(() => {}, 10000)"]
           livenessProbe:
             httpGet: { path: /healthz, port: http }
             periodSeconds: 15

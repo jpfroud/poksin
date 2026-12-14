@@ -1,5 +1,11 @@
 # Versions de Poksin
 
+## 0.3.0
+
+- Partager les présences entre deux processus sur le même nœud pour que la révélation automatique attende tous les votants, y compris lors d’une reconnexion.
+- Vérifier la disponibilité de l’accueil et de la base avec `/readyz` avant le retrait du pod précédent.
+- Permettre les mises à jour progressives entre versions compatibles sur un volume bloc partagé localement. Pour la première migration depuis une version antérieure à 0.3.0, suivre le [guide de mise à jour](docs/openshift.md#stockage-et-mise-à-jour) et arrêter l’ancien serveur avant de démarrer le nouveau.
+
 ## 0.2.0
 
 - Ouvrir une même salle à son adresse directe ou derrière un reverse proxy avec préfixe, en conservant les invitations, les votes en direct et la reconnexion.

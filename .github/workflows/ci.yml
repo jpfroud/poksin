@@ -142,7 +142,7 @@ jobs:
           trap 'docker logs "$container" >&2; docker rm --force "$container" >/dev/null' EXIT
           endpoint="http://$(docker port "$container" 8080/tcp)"
           curl --fail --silent --show-error --retry 20 --retry-all-errors \
-            --retry-max-time 25 --max-time 5 "$endpoint/healthz" | jq -e '.ok == true'
+            --retry-max-time 25 --max-time 5 "$endpoint/readyz" | jq -e '.ok == true'
           curl --fail --silent --show-error --max-time 5 "$endpoint/" | grep -F '<title>Poksin'
           curl --fail --silent --show-error --max-time 5 \
             -H 'Content-Type: application/json' \
@@ -273,7 +273,9 @@ jobs:
             fi
           else
             notes="$RUNNER_TEMP/poksin-release-notes.md"
-            printf 'Image Docker Hub publiée sous le digest %s.\n\nAppliquer le manifeste OpenShift poksin-openshift.yaml.\n' "$IMAGE" > "$notes"
+            printf 'Image Docker Hub publiée sous le digest %s.\n\n' "$IMAGE" > "$notes"
+            printf '**Première migration depuis une version antérieure à 0.3.0** — sauvegarder la base et arrêter complètement l’ancien serveur avant de lancer le nouveau.\n\n' >> "$notes"
+            printf 'Le manifeste joint permet les mises à jour progressives entre versions compatibles sur le même nœud. Consulter le [guide de mise à jour](%s/%s/blob/%s/docs/openshift.md).\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" >> "$notes"
             gh release create "$GITHUB_REF_NAME" "$manifest" --repo "$GITHUB_REPOSITORY" \
               --verify-tag --title "Poksin ${GITHUB_REF_NAME#v}" --notes-file "$notes"
           fi
