@@ -10,6 +10,8 @@ Quand le SSO est configuré, **Se connecter avec le SSO** apparaît sur l’accu
 
 Sur un autre appareil, ouvrir le lien de la salle et se connecter avec le même compte restitue le siège, son rôle et son vote privé. Un prénom identique ne donne aucun droit. Les sièges invités restent liés à leur navigateur et distincts des sièges SSO. **Se déconnecter** ferme la session Poksin de ce navigateur. Une session ouverte auprès de l’organisation peut permettre une reconnexion immédiate.
 
+Si la connexion automatique est activée, ouvrir Poksin ou une invitation déclenche le SSO sans clic. L’organisation peut demander une authentification. Une invitation qui retrouve un siège invité dans ce navigateur reprend directement la salle. Après une déconnexion volontaire, Poksin laisse choisir entre l’accès invité et une nouvelle connexion.
+
 ## Critères d’acceptation du premier parcours
 
 1. Un animateur crée une salle et un invité la rejoint depuis un autre navigateur. Les deux voient la présence et le sujet courant.

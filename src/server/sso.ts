@@ -9,6 +9,7 @@ export interface SsoOptions {
   clientId: string;
   clientSecret: string;
   baseUrl: string;
+  autoLogin?: boolean;
 }
 
 export function ssoOptions(env: NodeJS.ProcessEnv): SsoOptions | undefined {
@@ -22,7 +23,7 @@ export function ssoOptions(env: NodeJS.ProcessEnv): SsoOptions | undefined {
   if (!issuer || !clientId || !clientSecret || !baseUrl) {
     throw new Error('Configuration OpenID Connect incomplète.');
   }
-  return { issuer, clientId, clientSecret, baseUrl };
+  return { issuer, clientId, clientSecret, baseUrl, autoLogin: env.POKSIN_OIDC_AUTO_LOGIN === '1' };
 }
 
 function address(value: string) {
@@ -67,6 +68,7 @@ function displayName(claims: Record<string, unknown>) {
 
 const SESSION = 'poksin_session';
 const LOGIN = 'poksin_login';
+const PAUSE = 'poksin_sso_pause';
 
 export interface Session extends Identity {
   key: string;
@@ -147,6 +149,20 @@ export class Sso {
     response.end();
   }
 
+  private pause(response: ServerResponse, seconds: number) {
+    if (this.options.autoLogin) {
+      response.appendHeader(
+        'Set-Cookie',
+        this.cookie(PAUSE, seconds ? randomBytes(32).toString('hex') : '', seconds),
+      );
+    }
+  }
+
+  private failed(response: ServerResponse, destination: string) {
+    this.pause(response, 300);
+    this.redirect(response, destination + '?sso=error');
+  }
+
   private async login(response: ServerResponse, url: URL) {
     const room = url.searchParams.get('room');
     if (room !== null && !/^[a-f0-9]{24}$/.test(room))
@@ -175,7 +191,7 @@ export class Sso {
       response.setHeader('Set-Cookie', this.cookie(LOGIN, browser, 300));
       this.redirect(response, target.href);
     } catch {
-      this.redirect(response, destination + '?sso=error');
+      this.failed(response, destination);
     }
   }
 
@@ -208,10 +224,11 @@ export class Sso {
       this.invalidate(request);
       this.store.save(this.sessionKey(token), { account, name: displayName(claims) }, this.now());
       response.setHeader('Set-Cookie', [clear, this.cookie(SESSION, token, SESSION_SECONDS)]);
+      this.pause(response, 0);
       this.redirect(response, login.destination);
     } catch {
       // Ne pas exposer codes, jetons ou réponses du fournisseur dans les journaux.
-      this.redirect(response, login.destination + '?sso=error');
+      this.failed(response, login.destination);
     }
   }
 
@@ -222,10 +239,14 @@ export class Sso {
       return this.finish(request, response, url);
     if (path === '/api/auth/session' && request.method === 'GET') {
       const session = this.read(request);
+      const autoLogin =
+        this.options.autoLogin && !readCookie(request, PAUSE) && !readCookie(request, LOGIN);
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       response.end(
         JSON.stringify(
-          session ? { name: session.name, sessionId: session.sessionId } : { name: null },
+          session
+            ? { name: session.name, sessionId: session.sessionId }
+            : { name: null, ...(autoLogin && { autoLogin: true }) },
         ),
       );
       return;
@@ -235,6 +256,7 @@ export class Sso {
         throw new ClientError(403, 'Origine interdite.');
       this.invalidate(request);
       response.setHeader('Set-Cookie', [this.cookie(SESSION, '', 0), this.cookie(LOGIN, '', 0)]);
+      this.pause(response, SESSION_SECONDS);
       return this.redirect(response, this.prefix + '/');
     }
     throw new ClientError(404, 'Cette adresse est introuvable.');

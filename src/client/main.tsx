@@ -8,7 +8,7 @@ import { Home, Join } from './Entrance';
 import { Icon } from './icons';
 import { readRoomId, roomPath, type RoomAction, type RoomView } from './model';
 import { Room } from './Room';
-import { useSession } from './Session';
+import { loginPath, useSession } from './Session';
 import { Logo } from './ui';
 import { appBase, appPath } from './paths';
 
@@ -38,6 +38,10 @@ function App() {
   }
 
   useEffect(() => {
+    if (screen === 'home' && session.autoLogin) {
+      window.location.replace(loginPath());
+      return;
+    }
     if (!id || screen !== 'loading' || session.loading) return;
     const request = new AbortController();
     void loadRoom(id, request.signal)
@@ -48,15 +52,18 @@ function App() {
       })
       .catch((caught: unknown) => {
         if (request.signal.aborted) return;
-        if (caught instanceof ApiError && caught.status === 401) setScreen('join');
-        else if (caught instanceof ApiError && caught.status === 404) setScreen('missing');
+        if (caught instanceof ApiError && caught.status === 401) {
+          // Un siège invité existant a priorité sur la connexion automatique.
+          if (session.autoLogin) window.location.replace(loginPath(id));
+          else setScreen('join');
+        } else if (caught instanceof ApiError && caught.status === 404) setScreen('missing');
         else {
           setFailure(errorMessage(caught));
           setScreen('error');
         }
       });
     return () => request.abort();
-  }, [screen, id, session.loading, session.sessionId]);
+  }, [screen, id, session.loading, session.sessionId, session.autoLogin]);
 
   useEffect(() => {
     if (!id || screen !== 'room') return;
@@ -138,7 +145,8 @@ function App() {
     if (!live.current) setRoom(view);
   }
 
-  if (screen === 'home') return <Home session={session} onEnter={enter} />;
+  if (screen === 'home' && !session.loading && !session.autoLogin)
+    return <Home session={session} onEnter={enter} />;
   if (screen === 'join' && id) return <Join id={id} session={session} onEnter={enter} />;
   if (screen === 'room' && room)
     return <Room room={room} connected={connected} signedIn={!!session.name} onAction={dispatch} />;
@@ -149,6 +157,7 @@ function App() {
         <Logo />
       </header>
       <main className="entry-message">
+        {screen === 'home' && <p role="status">Connexion en cours…</p>}
         {screen === 'loading' && <p role="status">Ouverture de la salle…</p>}
         {screen === 'missing' && (
           <>

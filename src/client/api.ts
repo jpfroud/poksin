@@ -3,13 +3,13 @@ import { appPath } from './paths';
 
 export const ssoEnabled = !!document.querySelector('meta[name="poksin-sso"][content="enabled"]');
 export const sessionRefreshEvent = 'poksin:refresh-session';
-export type Identity = { name: string | null; sessionId?: string };
+export type Identity = { name: string | null; sessionId?: string; autoLogin?: boolean };
 
 export async function loadIdentity(signal: AbortSignal): Promise<Identity> {
   const response = await fetch(appPath('/api/auth/session'), { cache: 'no-store', signal });
   if (!response.ok) throw new Error('Session indisponible.');
   const data = await response.json();
-  if (data?.name === null) return { name: null };
+  if (data?.name === null) return { name: null, autoLogin: data.autoLogin === true };
   if (
     typeof data?.name !== 'string' ||
     !data.name.trim() ||

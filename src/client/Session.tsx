@@ -6,6 +6,11 @@ import { ErrorNotice } from './ui';
 
 export type Session = Identity & { loading: boolean; error?: string };
 
+export function loginPath(room?: string) {
+  const login = appPath('/api/auth/login');
+  return room ? `${login}?room=${encodeURIComponent(room)}` : login;
+}
+
 export function useSession(inRoom: boolean) {
   const [session, setSession] = useState<Session>({ name: null, loading: ssoEnabled });
 
@@ -16,7 +21,14 @@ export function useSession(inRoom: boolean) {
       return;
     }
     if (identity) {
-      setSession({ ...identity, loading: false });
+      // Une reprise de focus ou une session expirée ne doit pas interrompre un formulaire.
+      const query = new URLSearchParams(window.location.search);
+      const autoLogin =
+        session.loading &&
+        identity.autoLogin &&
+        query.get('guest') !== '1' &&
+        query.get('sso') !== 'error';
+      setSession({ ...identity, autoLogin, loading: false });
     } else if (session.loading || rejected) {
       setSession({
         name: null,
@@ -140,15 +152,11 @@ export function SessionAccess({ session, room }: { session: Session; room?: stri
   const error = failed
     ? 'La connexion SSO a échoué. Vous pouvez réessayer ou continuer en invité.'
     : session.error;
-  const login = appPath('/api/auth/login');
   return (
     <div className="sso-access">
       <span className="sso-alternative">ou</span>
       <ErrorNotice message={error ?? ''} />
-      <a
-        className="button button-outline"
-        href={room ? `${login}?room=${encodeURIComponent(room)}` : login}
-      >
+      <a className="button button-outline" href={loginPath(room)}>
         <Icon name="lock" size={17} /> Se connecter avec le SSO
       </a>
     </div>

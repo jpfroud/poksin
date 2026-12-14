@@ -9,7 +9,7 @@ import { createPoksinServer } from '../../src/server/http.js';
 import { ssoOptions } from '../../src/server/sso.js';
 import { startProvider } from './oidc-provider.js';
 
-async function setup(databasePath = ':memory:') {
+async function setup(databasePath = ':memory:', autoLogin = false) {
   const provider = await startProvider();
   onTestFinished(() => provider.close());
   const { sso, port, profile } = provider;
@@ -18,7 +18,11 @@ async function setup(databasePath = ':memory:') {
     timestamp += seconds * 1000;
   };
   async function start() {
-    const app = createPoksinServer({ databasePath, sso, now: () => timestamp });
+    const app = createPoksinServer({
+      databasePath,
+      sso: { ...sso, autoLogin },
+      now: () => timestamp,
+    });
     onTestFinished(() => app.close());
     app.server.listen(port, '127.0.0.1');
     await once(app.server, 'listening');
@@ -86,6 +90,41 @@ async function setup(databasePath = ':memory:') {
 it('laisse le SSO désactivé par défaut et refuse une configuration partielle', () => {
   expect(ssoOptions({})).toBeUndefined();
   expect(() => ssoOptions({ POKSIN_OIDC_CLIENT_ID: 'test' })).toThrow(/incomplète/);
+  const env = {
+    POKSIN_OIDC_ISSUER: 'https://id.example.org',
+    POKSIN_OIDC_CLIENT_ID: 'test',
+    POKSIN_OIDC_CLIENT_SECRET: randomUUID(),
+    POKSIN_OIDC_BASE_URL: 'https://planning.example.org',
+  };
+  expect(ssoOptions(env)?.autoLogin).toBe(false);
+  expect(ssoOptions({ ...env, POKSIN_OIDC_AUTO_LOGIN: '1' })?.autoLogin).toBe(true);
+});
+
+it('suspend la connexion automatique pendant le retour, après un refus et après la déconnexion', async () => {
+  const { browser, profile } = await setup(':memory:', true);
+  const client = browser();
+  expect(await client.session()).toEqual({ name: null, autoLogin: true });
+  profile.fault = 'denied';
+  const callback = await client.authorize();
+  expect(await client.session()).toEqual({ name: null });
+  const denied = await client.request(callback.href);
+  expect(denied.headers.getSetCookie()).toContainEqual(
+    expect.stringMatching(/poksin_sso_pause=.*Max-Age=300; HttpOnly/),
+  );
+  expect(await client.session()).toEqual({ name: null });
+  profile.fault = undefined;
+  await client.login();
+  expect(await client.session()).toEqual({ name: 'Léa', sessionId: expect.any(String) });
+  const logout = await client.post('/api/auth/logout', {});
+  expect(logout.headers.getSetCookie()).toContainEqual(
+    expect.stringMatching(
+      new RegExp('poksin_sso_pause=.*Max-Age=' + SESSION_SECONDS + '; HttpOnly'),
+    ),
+  );
+  expect(await client.session()).toEqual({ name: null });
+  expect(await browser().session()).toEqual({ name: null, autoLogin: true });
+  await client.login();
+  expect(await client.session()).toMatchObject({ name: 'Léa' });
 });
 
 it('reprend la transaction de connexion et la session après un changement de serveur', async () => {
