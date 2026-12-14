@@ -86,7 +86,7 @@ test('le brouillon d’estimation libre survit à une parenthèse en mode Ticket
   await page.getByRole('button', { name: 'Révéler les votes' }).click();
   const estimate = page.getByLabel('Estimation retenue');
   const note = page.getByRole('textbox', { name: 'Note (facultative)' });
-  await estimate.selectOption('3');
+  await estimate.fill('3,5');
   await note.fill('Reprendre ce sujet avec le reste de l’équipe.');
   await page.getByRole('button', { name: 'Tickets', exact: true }).click();
   await expect(estimate).toHaveCount(0);
@@ -98,7 +98,7 @@ test('le brouillon d’estimation libre survit à une parenthèse en mode Ticket
   await expect(page.getByTestId('round-title')).toHaveText('Documenter le parcours');
 
   await page.getByRole('button', { name: 'Libre', exact: true }).click();
-  await expect(estimate).toHaveValue('3');
+  await expect(estimate).toHaveValue('3,5');
   await expect(note).toHaveValue('Reprendre ce sujet avec le reste de l’équipe.');
   await page.getByRole('button', { name: 'Enregistrer l’estimation' }).click();
   await expect(

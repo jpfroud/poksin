@@ -25,10 +25,12 @@ interface Participant {
   tokenHash: string;
 }
 
+type Vote = string | { customValue: string };
+
 interface Round {
   id: string;
   phase: Phase;
-  votes: Record<string, string>;
+  votes: Record<string, Vote>;
   estimate: string | null;
   note: string;
   deck?: Deck;
@@ -74,6 +76,7 @@ interface Seat {
 
 export type Action =
   | { type: 'vote'; roundId: string; cardId: string | null }
+  | { type: 'vote'; roundId: string; customValue: string }
   | { type: 'reveal' | 'reset' | 'next'; roundId: string }
   | { type: 'save'; roundId: string; estimate: string; note: string }
   | { type: 'add-ticket'; title: string; reference: string; description: string }
@@ -157,8 +160,14 @@ function getActive(room: Room) {
   return { ticket, round, deck: round.deck ?? room.deck };
 }
 
+function voteLabel(vote: Vote | undefined, deck: Deck) {
+  if (typeof vote === 'string') return deck.cards.find((card) => card.id === vote)?.label ?? null;
+  return vote?.customValue ?? null;
+}
+
 export function roomView(room: Room, viewer: Participant, online: ReadonlySet<string>) {
   const { ticket, round, deck } = getActive(room);
+  const myVote = round.votes[viewer.id];
   return {
     id: room.id,
     title: room.title,
@@ -171,9 +180,7 @@ export function roomView(room: Room, viewer: Participant, online: ReadonlySet<st
       spectator,
       online: online.has(id),
       voted: Object.hasOwn(round.votes, id),
-      ...(round.phase === 'voting'
-        ? {}
-        : { vote: deck.cards.find((card) => card.id === round.votes[id])?.label ?? null }),
+      ...(round.phase === 'voting' ? {} : { vote: voteLabel(round.votes[id], deck) }),
     })),
     deck,
     configuredDeck: room.deck,
@@ -190,7 +197,8 @@ export function roomView(room: Room, viewer: Participant, online: ReadonlySet<st
       phase: round.phase,
       estimate: round.estimate,
       note: round.note,
-      myVote: round.votes[viewer.id] ?? null,
+      myVote: typeof myVote === 'string' ? myVote : null,
+      myCustomVote: typeof myVote === 'object' ? myVote.customValue : null,
     },
     history: room.history,
     autoReveal: room.autoReveal,
@@ -285,17 +293,20 @@ export function applyAction(
       break;
     case 'vote':
       if (actor.spectator)
-        throw new ClientError(403, 'Passez en mode votant pour choisir une carte.');
+        throw new ClientError(403, 'Passez en mode votant pour participer au vote.');
       if (round.phase !== 'voting') throw new ClientError(409, 'Le vote de cette manche est clos.');
-      if (action.cardId === null) {
+      if ('customValue' in action) {
+        round.votes[actor.id] = { customValue: action.customValue };
+      } else if (action.cardId === null) {
         delete round.votes[actor.id];
+        break;
       } else {
         if (!deck.cards.some(({ id }) => id === action.cardId)) {
           throw new ClientError(400, 'Cette carte n’appartient pas au jeu de cette manche.');
         }
-        round.deck ??= deck;
         round.votes[actor.id] = action.cardId;
       }
+      round.deck ??= deck;
       break;
     case 'reveal':
       if (round.phase !== 'voting') throw new ClientError(409, 'Cette manche est déjà révélée.');

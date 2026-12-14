@@ -83,6 +83,15 @@ test('le navigateur reprend une manche et retrouve les droits après l’arrêt 
     const vote = page.getByRole('button', { name: 'Voter 5', exact: true });
     await vote.click();
     await expect(vote).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: 'Libre', exact: true }).click();
+    await expect(page.getByTestId('round-title')).toHaveText('Estimation libre');
+    const field = page.getByRole('textbox', { name: 'Valeur libre' });
+    await field.fill('J + 2');
+    await field.press('Enter');
+    const customVote = page.getByRole('button', { name: 'Retirer mon vote (J + 2)' });
+    await expect(customVote).toBeVisible();
+    await page.getByRole('button', { name: 'Tickets', exact: true }).click();
+    await expect(page.getByTestId('round-title')).toHaveText(activeTicket);
     await expect(page.getByText('En direct', { exact: true })).toBeVisible();
 
     await Promise.all([
@@ -99,10 +108,12 @@ test('le navigateur reprend une manche et retrouve les droits après l’arrêt 
     await expect(page.getByTestId('round-title')).toHaveText(activeTicket);
     await expect(vote).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('button', { name: 'Révéler les votes' }).click();
-    await page.getByLabel('Estimation retenue').selectOption({ label: '5' });
+    await page.getByLabel('Estimation retenue').fill('5');
     await page.getByRole('button', { name: 'Enregistrer l’estimation' }).click();
     await page.getByRole('button', { name: 'Manche suivante' }).click();
     await expect(page.getByTestId('round-title')).toHaveText(queuedTicket);
+    await page.getByRole('button', { name: 'Libre', exact: true }).click();
+    await expect(customVote).toBeVisible();
   } finally {
     await stopServer(server);
     await Promise.all(

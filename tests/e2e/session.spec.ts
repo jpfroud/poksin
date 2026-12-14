@@ -21,7 +21,7 @@ async function addTicket(page: Page, title: string, reference: string) {
 
 async function revealAndSave(page: Page, value: string, note?: string) {
   await page.getByRole('button', { name: 'Révéler les votes' }).click();
-  await page.getByLabel('Estimation retenue').selectOption({ label: value });
+  await page.getByLabel('Estimation retenue').fill(value);
   if (note) await page.getByRole('textbox', { name: 'Note (facultative)' }).fill(note);
   await page.getByRole('button', { name: 'Enregistrer l’estimation' }).click();
 }
@@ -100,6 +100,144 @@ test('deux participants estiment dans les deux modes et enrichissent la file en 
   } finally {
     await guestContext.close();
   }
+});
+
+test('un vote libre reste privé et une estimation hors jeu peut être retenue', async ({
+  page,
+  browser,
+}) => {
+  const { roomUrl, apiUrl } = await createRoom(page, 'Aude');
+  const custom = 'Plus de douze jours';
+  const save = page.getByRole('button', { name: 'Enregistrer l’estimation' });
+  await addTicket(page, 'Valider le devis', 'POK-12');
+  const guest = await browser.newPage({ viewport: { width: 320, height: 844 } });
+  try {
+    await guest.goto(roomUrl);
+    await guest.getByRole('textbox', { name: 'Votre prénom' }).fill('Léon');
+    await guest.getByRole('button', { name: 'Rejoindre la salle' }).click();
+    const field = guest.getByRole('textbox', { name: 'Valeur libre' });
+    const submit = guest.getByRole('button', { name: 'Voter', exact: true });
+    const withdraw = guest.getByRole('button', { name: /Retirer mon vote/ });
+    await field.fill('   ');
+    await expect(submit).toBeDisabled();
+    await field.fill('  2,5  ');
+    await field.press('Enter');
+    await expect(withdraw).toHaveText('2,5');
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue('');
+    await expect(page.getByText('A voté', { exact: true })).toBeVisible();
+    const state = await (await page.request.get(apiUrl)).json();
+    expect(state.round.myCustomVote).toBeNull();
+    expect(JSON.stringify(state)).not.toContain('2,5');
+
+    await field.fill('3,75');
+    await page.getByRole('button', { name: 'Libre', exact: true }).click();
+    await expect(guest.getByTestId('round-title')).toHaveText('Estimation libre');
+    await expect(field).toHaveValue('');
+    await field.fill('XL');
+    await submit.click();
+    await expect(withdraw).toHaveText('XL');
+    await withdraw.click();
+    await expect(withdraw).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Révéler les votes' })).toBeDisabled();
+
+    await page.getByRole('button', { name: 'Tickets', exact: true }).click();
+    await expect(withdraw).toHaveText('2,5');
+    await expect(field).toHaveValue('3,75');
+    await field.press('Enter');
+    await expect(withdraw).toHaveText('3,75');
+    await guest.reload();
+    await expect(withdraw).toHaveText('3,75');
+    const card = guest.getByRole('button', { name: 'Voter 5', exact: true });
+    await card.click();
+    await expect(card).toHaveAttribute('aria-pressed', 'true');
+    await expect(withdraw).toHaveCount(0);
+    await field.fill(custom);
+    await submit.click();
+    await expect(withdraw).toHaveText(custom);
+    await expect(card).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByText(custom)).toHaveCount(0);
+    expect(await guest.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      320,
+    );
+
+    await page.getByRole('button', { name: 'Révéler les votes' }).click();
+    await expect(page.getByText(`Vote révélé : ${custom}`)).toBeVisible();
+    await expect(guest.getByText(`Vote révélé : ${custom}`)).toBeVisible();
+    await expect(field).toHaveCount(0);
+    const estimate = page.getByLabel('Estimation retenue');
+    await expect(estimate).toHaveAttribute('list', 'estimate-options');
+    await expect(page.locator('#estimate-options option[value="5"]')).toHaveCount(1);
+    await expect(page.locator(`#estimate-options option[value="${custom}"]`)).toHaveCount(1);
+    await estimate.fill('   ');
+    await expect(save).toBeDisabled();
+    await estimate.fill('  13,5 jours  ');
+    await save.click();
+    await expect(guest.getByText('Estimation enregistrée')).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('region', { name: 'Historique' })).toContainText('13,5 jours');
+    await expect(page.getByRole('region', { name: 'File de tickets' })).toContainText('13,5 jours');
+  } finally {
+    await guest.close();
+  }
+});
+
+test('une coupure ou une réponse tardive ne supprime pas la saisie libre', async ({ page }) => {
+  const { apiUrl } = await createRoom(page, 'Sofia');
+  await page.getByRole('button', { name: 'Libre', exact: true }).click();
+  const field = page.getByRole('textbox', { name: 'Valeur libre' });
+  const choice = page.getByRole('button', { name: /Retirer mon vote/ });
+  await field.fill('XL');
+  await page.route(`${apiUrl}/actions`, (route) => route.abort(), { times: 1 });
+  await field.press('Enter');
+  await expect(page.getByRole('alert')).toContainText('La connexion a été interrompue');
+  await expect(field).toHaveValue('XL');
+  await expect(choice).toHaveCount(0);
+
+  await page.route(
+    `${apiUrl}/actions`,
+    async (route) => {
+      await field.fill('XXL');
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await field.press('Enter');
+  await expect(choice).toHaveText('XL');
+  await expect(choice).toBeEnabled();
+  await expect(field).toHaveValue('XXL');
+  await field.press('Enter');
+  await expect(choice).toHaveText('XXL');
+  await expect(field).toHaveValue('');
+});
+
+test('un flux bloqué pendant la bascule est remplacé sans perdre le vote', async ({ page }) => {
+  const { apiUrl } = await createRoom(page, 'Mathilde');
+  await page.getByRole('button', { name: 'Libre', exact: true }).click();
+  const field = page.getByRole('textbox', { name: 'Valeur libre' });
+  await field.fill('XS');
+  await field.press('Enter');
+  const choice = page.getByRole('button', { name: 'Retirer mon vote (XS)' });
+  await expect(choice).toBeVisible();
+
+  await page.route(
+    `${apiUrl}/events`,
+    (route) =>
+      route.fulfill({ contentType: 'text/event-stream', body: 'event: handoff\ndata: {}\n\n' }),
+    { times: 1 },
+  );
+  const stalled = page.waitForRequest(`${apiUrl}/events?resume=1`);
+  const restored = page.waitForResponse(`${apiUrl}/events?resume=2`);
+  await page.route(`${apiUrl}/events?resume=1`, () => {}, { times: 1 });
+  await page.reload();
+  await stalled;
+  await field.fill('M');
+  expect((await restored).status()).toBe(200);
+  await expect(page.getByText('En direct', { exact: true })).toBeVisible();
+  await expect(choice).toBeVisible();
+  await expect(field).toHaveValue('M');
+  await field.press('Enter');
+  await expect(page.getByRole('button', { name: 'Retirer mon vote (M)' })).toBeVisible();
 });
 
 test('la salle est accessible sur mobile et le build sert les en-têtes attendus', async ({

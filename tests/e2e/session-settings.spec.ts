@@ -80,6 +80,7 @@ test('l’invitation copiée fonctionne et la révélation attend tous les votan
     await spectator.goto(invitation);
     await joinRoom(spectator, 'Cléo', true);
     await expect(spectator.getByRole('button', { name: 'Voter 3', exact: true })).toBeDisabled();
+    await expect(spectator.getByRole('textbox', { name: 'Valeur libre' })).toHaveCount(0);
     await expect(seat(page, 'Cléo')).toContainText('Observe');
     await expect(page.getByText('0/2 votes', { exact: true })).toBeVisible();
 
@@ -97,11 +98,13 @@ test('l’invitation copiée fonctionne et la révélation attend tous les votan
     await expect(seat(guest, 'Ana')).toContainText('A voté');
     await expect(guest.getByText('Vote en cours', { exact: true })).toBeVisible();
 
-    await guest.getByRole('button', { name: 'Voter 5', exact: true }).click();
+    const customVote = guest.getByRole('textbox', { name: 'Valeur libre' });
+    await customVote.fill('4,5');
+    await customVote.press('Enter');
     for (const participantPage of [page, guest, spectator]) {
       await expect(participantPage.getByText('Votes révélés', { exact: true })).toBeVisible();
       await expect(seat(participantPage, 'Ana')).toContainText('Vote révélé : 3');
-      await expect(seat(participantPage, 'Basile')).toContainText('Vote révélé : 5');
+      await expect(seat(participantPage, 'Basile')).toContainText('Vote révélé : 4,5');
       await expect(seat(participantPage, 'Cléo')).toContainText('Observe');
     }
   } finally {
@@ -134,7 +137,7 @@ test('l’arrivée après révélation conserve les résultats et les droits pro
     await expect(page.getByText('En direct', { exact: true })).toBeVisible();
     await expect(seat(page, 'Damien')).toContainText('Damien (vous)');
     await expect(seat(page, 'Damien')).toHaveCount(1);
-    await page.getByRole('combobox', { name: 'Estimation retenue' }).selectOption('8');
+    await page.getByRole('combobox', { name: 'Estimation retenue' }).fill('8');
     await page.getByRole('button', { name: 'Enregistrer l’estimation' }).click();
     await expect(guest.getByText('Estimation enregistrée', { exact: true })).toBeVisible();
     await expect(guest.getByRole('button', { name: 'Manche suivante' })).toHaveCount(0);

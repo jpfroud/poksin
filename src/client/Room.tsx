@@ -7,9 +7,9 @@ import { colorStyle, ErrorNotice, Logo } from './ui';
 
 type Dispatch = (action: RoomAction) => Promise<void>;
 type Participant = RoomView['participants'][number];
-type EstimateDraft = { estimate: string; note: string };
-type ResultForm = { draft: EstimateDraft; update: (patch: Partial<EstimateDraft>) => void };
-const emptyDraft = { estimate: '', note: '' };
+type RoundDraft = { customVote: string; estimate: string; note: string };
+type RoundForm = { draft: RoundDraft; update: (patch: Partial<RoundDraft>) => void };
+const emptyDraft = { customVote: '', estimate: '', note: '' };
 
 function initials(name: string) {
   return name
@@ -66,24 +66,89 @@ function Seat({
   );
 }
 
+function CustomVote({
+  round,
+  busy,
+  onAction,
+  form,
+}: {
+  round: RoomView['round'];
+  busy: boolean;
+  onAction: Dispatch;
+  form: RoundForm;
+}) {
+  const customValue = form.draft.customVote.trim();
+  const canSubmit = !!customValue && customValue !== round.myCustomVote;
+
+  function vote(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!busy && canSubmit) {
+      void onAction({ type: 'vote', roundId: round.id, customValue });
+    }
+  }
+
+  return (
+    <form className="custom-vote" onSubmit={vote}>
+      <label>
+        Valeur libre
+        <input
+          maxLength={24}
+          autoComplete="off"
+          placeholder={round.myCustomVote ? 'Nouvelle valeur' : 'Ex. 2,5 ou XL'}
+          value={form.draft.customVote}
+          onChange={(event) => form.update({ customVote: event.target.value })}
+        />
+      </label>
+      {(!round.myCustomVote || customValue) && (
+        <button className="button button-outline" type="submit" disabled={busy || !canSubmit}>
+          Voter
+        </button>
+      )}
+      {round.myCustomVote && (
+        <button
+          className="button custom-vote-choice"
+          type="button"
+          aria-label={`Retirer mon vote (${round.myCustomVote})`}
+          disabled={busy}
+          onClick={() => void onAction({ type: 'vote', roundId: round.id, cardId: null })}
+        >
+          <Icon name="check" size={16} />
+          <span>{round.myCustomVote}</span>
+          <Icon name="close" size={16} />
+        </button>
+      )}
+      <span className="sr-only" role="status">
+        {round.myCustomVote && `Votre vote : ${round.myCustomVote}`}
+      </span>
+    </form>
+  );
+}
+
 function RoundResult({
   room,
   busy,
   onAction,
-  resultForm,
+  form,
 }: {
   room: RoomView;
   busy: boolean;
   onAction: Dispatch;
-  resultForm: ResultForm;
+  form: RoundForm;
 }) {
   const { round } = room;
   const isHost = room.me.role === 'host';
-  const { estimate, note } = resultForm.draft;
+  const { estimate, note } = form.draft;
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (estimate) void onAction({ type: 'save', roundId: round.id, estimate, note: note.trim() });
+    if (estimate.trim()) {
+      void onAction({
+        type: 'save',
+        roundId: round.id,
+        estimate: estimate.trim(),
+        note: note.trim(),
+      });
+    }
   }
 
   if (round.phase === 'saved') {
@@ -115,30 +180,37 @@ function RoundResult({
       </p>
     );
 
+  const suggestions = new Set(room.deck.cards.map((card) => card.label));
+  for (const { vote } of room.participants) {
+    if (vote) suggestions.add(vote);
+  }
+
   return (
     <form className="estimate-form" onSubmit={save}>
       <div className="estimate-fields">
         <label>
           Estimation retenue
-          <select
+          <input
             required
+            maxLength={24}
+            list="estimate-options"
+            autoComplete="off"
+            placeholder="Choisir ou saisir"
             value={estimate}
-            onChange={(event) => resultForm.update({ estimate: event.target.value })}
-          >
-            <option value="">Choisir une valeur</option>
-            {room.deck.cards.map((card) => (
-              <option value={card.label} key={card.id}>
-                {card.label}
-              </option>
-            ))}
-          </select>
+            onChange={(event) => form.update({ estimate: event.target.value })}
+          />
         </label>
+        <datalist id="estimate-options">
+          {[...suggestions].map((value) => (
+            <option value={value} key={value} />
+          ))}
+        </datalist>
         <label>
           Note <span className="quiet">(facultative)</span>
           <input
             value={note}
             maxLength={1000}
-            onChange={(event) => resultForm.update({ note: event.target.value })}
+            onChange={(event) => form.update({ note: event.target.value })}
             placeholder="Un point à retenir…"
           />
         </label>
@@ -152,7 +224,7 @@ function RoundResult({
         >
           <Icon name="refresh" size={17} /> Relancer le vote
         </button>
-        <button className="button button-primary" type="submit" disabled={busy}>
+        <button className="button button-primary" type="submit" disabled={busy || !estimate.trim()}>
           <Icon name="check" size={17} /> Enregistrer l’estimation
         </button>
       </div>
@@ -165,13 +237,13 @@ function VoteBoard({
   activeTicket,
   busy,
   onAction,
-  resultForm,
+  form,
 }: {
   room: RoomView;
   activeTicket?: Ticket;
   busy: boolean;
   onAction: Dispatch;
-  resultForm: ResultForm;
+  form: RoundForm;
 }) {
   const { round } = room;
   const isHost = room.me.role === 'host';
@@ -186,7 +258,7 @@ function VoteBoard({
     room.mode === 'free' ? 'Estimation libre' : (activeTicket?.title ?? 'Aucun ticket en cours');
   const subtitle =
     room.mode === 'free'
-      ? 'Présentez votre sujet à l’oral, puis choisissez une carte.'
+      ? 'Présentez votre sujet à l’oral, puis votez.'
       : activeTicket?.description ||
         (activeTicket ? '' : 'Ajoutez un ticket à la file pour commencer.');
   const stage =
@@ -283,6 +355,7 @@ function VoteBoard({
               );
             })}
           </div>
+          {canVote && <CustomVote round={round} busy={busy} onAction={onAction} form={form} />}
           <div className="round-actions voting-actions">
             <p className="voting-hint">
               <Icon name="lock" size={17} />{' '}
@@ -303,7 +376,7 @@ function VoteBoard({
           </div>
         </section>
       ) : (
-        <RoundResult room={room} busy={busy} onAction={onAction} resultForm={resultForm} />
+        <RoundResult room={room} busy={busy} onAction={onAction} form={form} />
       )}
     </section>
   );
@@ -430,7 +503,7 @@ export function Room({
   const [dialog, setDialog] = useState<'ticket' | 'settings' | 'share' | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [drafts, setDrafts] = useState<Record<string, EstimateDraft>>({});
+  const [drafts, setDrafts] = useState<Record<string, RoundDraft>>({});
   const pendingAction = useRef(false);
   const isHost = room.me.role === 'host';
   const activeTicket =
@@ -445,9 +518,11 @@ export function Room({
     setError('');
     try {
       await onAction(action);
-      if (action.type === 'save' || action.type === 'reset') {
+      if (action.type === 'vote' || action.type === 'save' || action.type === 'reset') {
         setDrafts((current) => {
-          if (!(action.roundId in current)) return current;
+          const draft = current[action.roundId];
+          // Une nouvelle saisie a pu commencer pendant la réponse du serveur.
+          if (!draft || draft !== drafts[action.roundId]) return current;
           const next = { ...current };
           delete next[action.roundId];
           return next;
@@ -461,7 +536,7 @@ export function Room({
     }
   }
 
-  function updateDraft(patch: Partial<EstimateDraft>) {
+  function updateDraft(patch: Partial<RoundDraft>) {
     const { id } = room.round;
     setDrafts((current) => ({ ...current, [id]: { ...(current[id] ?? emptyDraft), ...patch } }));
   }
@@ -541,7 +616,7 @@ export function Room({
             activeTicket={activeTicket}
             busy={busy}
             onAction={run}
-            resultForm={{ draft: drafts[room.round.id] ?? emptyDraft, update: updateDraft }}
+            form={{ draft: drafts[room.round.id] ?? emptyDraft, update: updateDraft }}
           />
           <TicketRail
             room={room}

@@ -796,8 +796,9 @@ textarea {
   display: inline-grid;
   place-items: center;
   min-width: 23px;
-  height: 30px;
-  padding-inline: 3px;
+  min-height: 30px;
+  padding: 3px;
+  text-align: center;
   border: 1px dashed #a694b2;
   border-radius: 5px;
   color: #70607d;
@@ -813,6 +814,11 @@ textarea {
   background: #e7daf8;
 }
 .seat-card-revealed {
+  display: block;
+  overflow: hidden;
+  line-height: 22px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   border-style: solid;
   border-color: #c7a963;
   color: #3b301e;
@@ -935,6 +941,35 @@ textarea {
 .vote-card:disabled:not([aria-pressed='true']) {
   filter: saturate(0.52);
 }
+.custom-vote {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+.custom-vote label {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+.custom-vote label > input:not([type='checkbox']) {
+  width: 10rem;
+  min-width: 0;
+  margin-top: 0;
+}
+.custom-vote-choice {
+  max-width: 100%;
+  background: var(--ink);
+  color: white;
+  box-shadow: 0 3px 0 #a68aca;
+  overflow-wrap: anywhere;
+}
+.custom-vote-choice:hover {
+  background: #403455;
+}
 .round-actions {
   display: flex;
   align-items: center;
@@ -962,7 +997,7 @@ textarea {
 }
 .estimate-fields {
   display: grid;
-  grid-template-columns: minmax(0, 0.65fr) minmax(0, 1.35fr);
+  grid-template-columns: minmax(12rem, 0.8fr) minmax(0, 1.2fr);
   gap: 0.65rem;
   margin-bottom: 0.8rem;
 }
@@ -989,6 +1024,8 @@ textarea {
 .result-estimate {
   min-width: 46px;
   min-height: 44px;
+  max-width: min(100%, 18rem);
+  text-align: center;
   font-size: 1.13rem;
 }
 .result-message {
@@ -1118,7 +1155,8 @@ button.ticket-row:hover:not(:disabled) {
 }
 .ticket-estimate {
   min-width: 27px;
-  max-width: 70px;
+  max-width: min(42%, 7rem);
+  text-align: center;
   font-size: 0.74rem;
 }
 .history-list li {
@@ -1457,6 +1495,17 @@ button.ticket-row:hover:not(:disabled) {
   }
   .vote-card strong {
     font-size: 1.12rem;
+  }
+  .custom-vote {
+    align-items: flex-end;
+  }
+  .custom-vote label {
+    display: block;
+    flex: 1 1 8rem;
+  }
+  .custom-vote label > input:not([type='checkbox']) {
+    width: 100%;
+    margin-top: 0.38rem;
   }
   .room-rail,
   .estimate-fields {

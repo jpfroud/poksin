@@ -42,7 +42,13 @@ test('une salle synchronise les deux adresses et reprend son flux après recharg
       `${publicBase}/salle/${roomId}`,
     );
     await guest.getByRole('button', { name: 'Fermer', exact: true }).click();
+    const custom = guest.getByRole('textbox', { name: 'Valeur libre' });
+    await custom.fill('3,5 jours');
+    await custom.press('Enter');
+    await expect(guest.getByRole('button', { name: 'Retirer mon vote (3,5 jours)' })).toBeVisible();
+    await expect(page.getByText('Vote révélé : 3,5 jours', { exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Révéler les votes', exact: true }).click();
+    await expect(page.getByText('Vote révélé : 3,5 jours', { exact: true })).toBeVisible();
     await expect(guest.getByText('Votes révélés', { exact: true })).toBeVisible();
     expect(failures).toEqual([]);
   } finally {

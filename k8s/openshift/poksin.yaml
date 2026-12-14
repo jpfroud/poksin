@@ -69,6 +69,8 @@ spec:
               value: '8080'
             - name: POKSIN_DB
               value: /var/lib/poksin/poksin.sqlite
+            - name: POKSIN_ASSET_CACHE
+              value: /var/lib/poksin/assets
             - name: POKSIN_SECURE_COOKIES
               value: '1'
             - name: POKSIN_PUBLIC_URL
@@ -136,6 +138,7 @@ metadata:
     app.kubernetes.io/name: poksin
   annotations:
     haproxy.router.openshift.io/timeout: 5m
+    haproxy.router.openshift.io/disable_cookies: 'true'
 spec:
   to:
     kind: Service
