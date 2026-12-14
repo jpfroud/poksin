@@ -107,7 +107,12 @@ function newRound(): Round {
   return { id: id(), phase: 'voting', votes: {}, estimate: null, note: '' };
 }
 
-export function createRoom(name: string, title: string) {
+// Separate namespaces prevent a guest cookie from ever matching an SSO seat.
+function accountSeat(room: Room, account: string) {
+  return 'sso:' + hashToken(room.id + account);
+}
+
+export function createRoom(name: string, title: string, account?: string) {
   const room: Room = {
     id: id(),
     title,
@@ -121,13 +126,14 @@ export function createRoom(name: string, title: string) {
     history: [],
     autoReveal: false,
   };
-  return { room, seat: addParticipant(room, { name }, 'host') };
+  return { room, seat: addParticipant(room, { name }, 'host', account) };
 }
 
 export function addParticipant(
   room: Room,
   details: { name: string; color?: string | undefined; spectator?: boolean | undefined },
   role: Role = 'participant',
+  account?: string,
 ): Seat {
   if (room.participants.length >= 100) {
     throw new ClientError(409, 'Cette salle a atteint sa capacité de 100 personnes.');
@@ -139,13 +145,17 @@ export function addParticipant(
     role,
     color: details.color ?? colors[room.participants.length % colors.length]!,
     spectator: details.spectator ?? false,
-    tokenHash: hashToken(token),
+    tokenHash: account ? accountSeat(room, account) : hashToken(token),
   };
   room.participants.push(participant);
   return { participant, token };
 }
 
-export function getParticipant(room: Room, token: string | undefined) {
+export function getParticipant(room: Room, token: string | undefined, account?: string) {
+  if (account) {
+    const key = accountSeat(room, account);
+    return room.participants.find((participant) => participant.tokenHash === key);
+  }
   if (!token || !/^[0-9a-f]{64}$/.test(token)) return undefined;
   const hash = hashToken(token);
   return room.participants.find((participant) => participant.tokenHash === hash);

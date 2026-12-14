@@ -3,6 +3,7 @@ import { errorMessage } from './api';
 import { Icon } from './icons';
 import type { RoomAction, RoomView, Ticket } from './model';
 import { SettingsDialog, ShareDialog, TicketDialog } from './RoomDialogs';
+import { Logout } from './Session';
 import { colorStyle, ErrorNotice, Logo } from './ui';
 
 type Dispatch = (action: RoomAction) => Promise<void>;
@@ -494,10 +495,12 @@ function TicketRail({
 export function Room({
   room,
   connected,
+  signedIn,
   onAction,
 }: {
   room: RoomView;
   connected: boolean;
+  signedIn: boolean;
   onAction: Dispatch;
 }) {
   const [dialog, setDialog] = useState<'ticket' | 'settings' | 'share' | null>(null);
@@ -568,6 +571,7 @@ export function Room({
             >
               <Icon name="gear" size={20} />
             </button>
+            {signedIn && <Logout />}
           </div>
         </div>
       </header>

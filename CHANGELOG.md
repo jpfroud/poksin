@@ -1,5 +1,11 @@
 # Versions de Poksin
 
+## 0.5.0
+
+- Activer la connexion unique avec OpenID Connect et choisir si elle démarre automatiquement à l’ouverture de Poksin.
+- Retrouver sa place dans une salle depuis un autre navigateur avec le même compte et conserver la destination des invitations après la connexion.
+- Garder la possibilité de participer en invité et de se déconnecter sans relancer immédiatement la connexion.
+
 ## 0.4.0
 
 - Voter avec une valeur libre, la modifier ou l’annuler sans changer le jeu de cartes. Seul le votant la voit avant la révélation.

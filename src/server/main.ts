@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { prepareSharedAssets } from './assets.js';
 import { createPoksinServer } from './http.js';
+import { ssoOptions } from './sso.js';
 
 const database = process.env.POKSIN_DB || 'data/poksin.sqlite';
 const port = Number(process.env.PORT ?? '3000');
@@ -15,6 +16,7 @@ const clientDirectory = fileURLToPath(new URL('../client/', import.meta.url));
 if (assetCache) await prepareSharedAssets(clientDirectory, assetCache);
 
 const app = createPoksinServer({
+  sso: ssoOptions(process.env),
   clientDirectory,
   assetCache,
   databasePath: database === ':memory:' ? database : resolve(database),

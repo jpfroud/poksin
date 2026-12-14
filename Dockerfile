@@ -24,6 +24,9 @@ RUN rm -rf /usr/local/lib/node_modules /opt/yarn-* \
     && chmod 0770 /var/lib/poksin
 COPY package.json ./
 COPY --from=build /app/dist/ dist/
+COPY --from=build /app/node_modules/openid-client/ node_modules/openid-client/
+COPY --from=build /app/node_modules/oauth4webapi/ node_modules/oauth4webapi/
+COPY --from=build /app/node_modules/jose/ node_modules/jose/
 USER 1000:0
 EXPOSE 8080
 CMD ["node", "dist/server/main.js"]

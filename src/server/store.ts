@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
+import { AuthStore } from './auth-store.js';
 import { ClientError } from './errors.js';
 import type { Room } from './room.js';
 
@@ -42,6 +43,10 @@ export class RoomStore {
       ) STRICT;
       CREATE INDEX IF NOT EXISTS presence_by_room ON presence(room_id, expires_at);
     `);
+  }
+
+  authStore() {
+    return new AuthStore(this.db);
   }
 
   dataVersion() {
