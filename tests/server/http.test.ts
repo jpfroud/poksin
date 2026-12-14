@@ -83,7 +83,19 @@ async function stream(url: string, seat: string) {
       if (event.startsWith('event: room\ndata: ')) return JSON.parse(event.slice(18)) as View;
     }
   }
-  return { next, abort };
+  async function until(matches: (state: View) => boolean) {
+    const timeout = new Error('État SSE non reçu à temps.');
+    const timer = setTimeout(() => controller.abort(timeout), 2500);
+    try {
+      for (;;) {
+        const state = await next();
+        if (matches(state)) return state;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return { next, until, abort };
 }
 
 describe('Serveur Poksin', () => {
@@ -134,23 +146,68 @@ describe('Serveur Poksin', () => {
     const b = await start({ databasePath });
     const right = await stream(b.url + path + '/events', guest);
     try {
-      expect((await right.next()).participants.map((p) => p.online)).toEqual([true, true]);
-      expect((await left.next()).participants.map((p) => p.online)).toEqual([true, true]);
-      const one = await view(
+      const bothOnline = (state: View) =>
+        state.participants.length === 2 && state.participants.every((p) => p.online);
+      await Promise.all([left.until(bothOnline), right.until(bothOnline)]);
+      const customValue = '2,5 jours';
+      const vote = { type: 'vote', roundId, customValue };
+      expect((await view(await a.post(path + '/actions', vote, host))).round.phase).toBe('voting');
+      const privateView = await right.until((state) => state.participants[0].voted);
+      expect(privateView.round.myCustomVote).toBeNull();
+      expect(privateView.participants[0]).not.toHaveProperty('vote');
+      expect(JSON.stringify(privateView)).not.toContain(customValue);
+      const own = await left.until((state) => state.round.myCustomVote === customValue);
+      expect(own.round.phase).toBe('voting');
+      await view(
         await b.post(path + '/actions', { type: 'vote', roundId, cardId: 'card-5' }, guest),
       );
+      for (const events of [left, right]) {
+        const revealed = await events.until((state) => state.round.phase === 'revealed');
+        expect(revealed.participants.map((p) => p.vote)).toEqual([customValue, '8']);
+      }
+
+      const reset = await view(await a.post(path + '/actions', { type: 'reset', roundId }, host));
+      const nextRound = reset.round.id;
+      await right.until((state) => state.round.id === nextRound);
+      const one = await view(
+        await b.post(
+          path + '/actions',
+          { type: 'vote', roundId: nextRound, cardId: 'card-3' },
+          guest,
+        ),
+      );
       expect(one.round.phase).toBe('voting');
-      const masked = await left.next();
+      const masked = await left.until(
+        (state) => state.round.id === nextRound && state.participants[1].voted,
+      );
       expect(masked.participants[1]).not.toHaveProperty('vote');
       expect(masked.round.myVote).toBeNull();
-      expect((await right.next()).round.myVote).toBe('card-5');
+      await right.until((state) => state.round.myVote === 'card-3');
       await a.app.close();
-      expect((await view(await b.read(path, guest))).round.phase).toBe('voting');
+      // Un changement de vote pendant la reconnexion ne doit pas entraîner la révélation.
+      await view(
+        await b.post(
+          path + '/actions',
+          { type: 'vote', roundId: nextRound, cardId: 'card-5' },
+          guest,
+        ),
+      );
+      const interim = await view(await b.read(path, guest));
+      expect(interim.round.phase).toBe('voting');
+      expect(interim.round.myVote).toBe('card-5');
+      expect(bothOnline(interim)).toBe(true);
       const back = await stream(b.url + path + '/events', host);
       try {
-        expect((await back.next()).participants.every((p) => p.online)).toBe(true);
+        const restored = await back.until(bothOnline);
+        expect(restored.me).toEqual(ticket.me);
+        expect(restored.participants[1].voted).toBe(true);
+        expect(restored.participants[1]).not.toHaveProperty('vote');
         const two = await view(
-          await b.post(path + '/actions', { type: 'vote', roundId, cardId: 'card-2' }, host),
+          await b.post(
+            path + '/actions',
+            { type: 'vote', roundId: nextRound, cardId: 'card-2' },
+            host,
+          ),
         );
         expect(two.round.phase).toBe('revealed');
         expect(two.participants[1]?.vote).toBe('8');
@@ -277,9 +334,22 @@ describe('Serveur Poksin', () => {
       expect((await guestStream.next()).round.myVote).toBe('card-5');
       expect((await post(`${path}/actions`, { type: 'reveal', roundId }, guest)).status).toBe(403);
 
+      const customValue = '2,5 jours';
+      await view(await post(`${path}/actions`, { type: 'vote', roundId, customValue }, host));
+      expect((await hostStream.next()).round).toMatchObject({
+        myVote: null,
+        myCustomVote: customValue,
+      });
+      const guestView = await guestStream.next();
+      expect(guestView.participants[0]?.voted).toBe(true);
+      expect(guestView.participants[0]).not.toHaveProperty('vote');
+      expect(JSON.stringify(guestView)).not.toContain(customValue);
+      expect(JSON.stringify(await view(await read(path, guest)))).not.toContain(customValue);
+
       await view(await post(`${path}/actions`, { type: 'reveal', roundId }, host));
       const revealed = await hostStream.next();
       expect(revealed.round.phase).toBe('revealed');
+      expect((await guestStream.next()).participants[0]?.vote).toBe(customValue);
       expect(revealed.participants[1]?.vote).toBe('8');
       expect(revealed.participants[1]).not.toHaveProperty('tokenHash');
       expect((await view(await read(path, guest))).participants[1]?.vote).toBe('8');
@@ -291,7 +361,10 @@ describe('Serveur Poksin', () => {
     }
   });
 
-  it('conserve un cookie de place et la manche active après redémarrage', async () => {
+  it.each([
+    { vote: { cardId: 'card-2' }, expected: { myVote: 'card-2', myCustomVote: null } },
+    { vote: { customValue: '2,5 jours' }, expected: { myVote: null, myCustomVote: '2,5 jours' } },
+  ])('conserve la place et le vote $vote après redémarrage', async ({ vote, expected }) => {
     const databasePath = join(await fixtureDirectory(), 'poksin.sqlite');
     const first = await start({ databasePath });
     const made = await first.post('/api/rooms', { title: 'Architecture', name: 'Léa' });
@@ -302,11 +375,7 @@ describe('Serveur Poksin', () => {
       await first.post(`${path}/actions`, { type: 'mode', mode: 'free' }, host),
     );
     await view(
-      await first.post(
-        `${path}/actions`,
-        { type: 'vote', roundId: free.round.id, cardId: 'card-2' },
-        host,
-      ),
+      await first.post(`${path}/actions`, { type: 'vote', roundId: free.round.id, ...vote }, host),
     );
     await first.app.close();
 
@@ -315,7 +384,7 @@ describe('Serveur Poksin', () => {
     expect(restored.me).toEqual(room.me);
     expect(restored.title).toBe('Architecture');
     expect(restored.mode).toBe('free');
-    expect(restored.round).toMatchObject({ id: free.round.id, myVote: 'card-2', phase: 'voting' });
+    expect(restored.round).toMatchObject({ id: free.round.id, ...expected, phase: 'voting' });
     const rejoined = await view(await second.post(`${path}/join`, { name: 'Autre nom' }, host));
     expect(rejoined.me).toEqual(room.me);
     expect(rejoined.participants).toHaveLength(1);

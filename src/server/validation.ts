@@ -86,12 +86,24 @@ export function parseJoin(value: unknown) {
 export function parseAction(value: unknown): Action {
   const input = record(value);
   switch (input.type) {
-    case 'vote':
+    case 'vote': {
+      const roundId = text(input, 'roundId', 'La manche', 32);
+      if ('customValue' in input) {
+        if ('cardId' in input) {
+          throw new ClientError(400, 'Choisissez une carte ou saisissez une valeur libre.');
+        }
+        return {
+          type: input.type,
+          roundId,
+          customValue: text(input, 'customValue', 'Le vote', 24),
+        };
+      }
       return {
         type: input.type,
-        roundId: text(input, 'roundId', 'La manche', 32),
+        roundId,
         cardId: input.cardId === null ? null : text(input, 'cardId', 'La carte', 32),
       };
+    }
     case 'save':
       return {
         type: input.type,

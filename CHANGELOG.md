@@ -1,5 +1,12 @@
 # Versions de Poksin
 
+## 0.4.0
+
+- Voter avec une valeur libre, la modifier ou l’annuler sans changer le jeu de cartes. Seul le votant la voit avant la révélation.
+- Saisir librement l’estimation retenue ou reprendre une suggestion issue des cartes et des votes révélés.
+- Reconnecter les navigateurs lors du retrait d’un pod et conserver les ressources web des trois dernières versions sur le volume partagé.
+- Isoler le déploiement de développement, sa configuration et ses données avec le rendu `--dev`.
+
 ## 0.3.0
 
 - Partager les présences entre deux processus sur le même nœud pour que la révélation automatique attende tous les votants, y compris lors d’une reconnexion.

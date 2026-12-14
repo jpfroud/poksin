@@ -35,6 +35,20 @@ describe('Validation des données transmises', () => {
     ).toThrow('caractère invalide');
   });
 
+  it('normalise la valeur libre et refuse les votes vides, trop longs ou ambigus', () => {
+    const vote = { type: 'vote', roundId: 'abc' };
+    expect(parseAction({ ...vote, customValue: '  2,5 jours  ' })).toEqual({
+      ...vote,
+      customValue: '2,5 jours',
+    });
+    for (const customValue of ['', '   ', null, 42, 'a\0b', 'x'.repeat(25)]) {
+      expect(() => parseAction({ ...vote, customValue })).toThrow();
+    }
+    for (const cardId of [null, 'card-1']) {
+      expect(() => parseAction({ ...vote, cardId, customValue: '7' })).toThrow('valeur libre');
+    }
+  });
+
   it('valide le nom, la taille, les couleurs et les identifiants des jeux personnalisés', () => {
     const cards = [
       { id: 'xs', label: 'XS', color: '#112233' },

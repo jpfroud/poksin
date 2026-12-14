@@ -1,4 +1,6 @@
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { prepareSharedAssets } from './assets.js';
 import { createPoksinServer } from './http.js';
 
 const database = process.env.POKSIN_DB || 'data/poksin.sqlite';
@@ -8,7 +10,13 @@ const host = process.env.HOST || '127.0.0.1';
 if (!Number.isInteger(port) || port < 1 || port > 65_535)
   throw new Error('Variable PORT invalide.');
 
+const assetCache = process.env.POKSIN_ASSET_CACHE;
+const clientDirectory = fileURLToPath(new URL('../client/', import.meta.url));
+if (assetCache) await prepareSharedAssets(clientDirectory, assetCache);
+
 const app = createPoksinServer({
+  clientDirectory,
+  assetCache,
   databasePath: database === ':memory:' ? database : resolve(database),
   secureCookies: process.env.POKSIN_SECURE_COOKIES === '1',
   publicUrl: process.env.POKSIN_PUBLIC_URL,

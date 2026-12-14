@@ -2,6 +2,7 @@ import { access, readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAsset } from './assets.js';
 import { ClientError } from './errors.js';
 import {
   addParticipant,
@@ -18,6 +19,7 @@ import { parseAction, parseCreate, parseJoin } from './validation.js';
 interface ServerOptions {
   databasePath: string;
   clientDirectory?: string;
+  assetCache?: string;
   secureCookies?: boolean;
   publicUrl?: string;
   now?: () => number;
@@ -146,6 +148,7 @@ async function staticPage(
   directory: string,
   publicBase: string,
   knownPublicBase: string,
+  assetCache?: string,
 ) {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     throw new ClientError(405, 'Cette méthode n’est pas disponible.');
@@ -165,7 +168,9 @@ async function staticPage(
   if ((!index && !asset && !icon) || !contentType)
     throw new ClientError(404, 'Cette page est introuvable.');
   try {
-    let contents = await readFile(join(directory, file));
+    let contents = asset
+      ? await readAsset(directory, file, assetCache)
+      : await readFile(join(directory, file));
     if (index) {
       const html = contents
         .toString('utf8')
@@ -192,6 +197,7 @@ async function staticPage(
 export function createPoksinServer({
   databasePath,
   clientDirectory = fileURLToPath(new URL('../client/', import.meta.url)),
+  assetCache,
   secureCookies = false,
   publicUrl,
   now = Date.now,
@@ -419,7 +425,15 @@ export function createPoksinServer({
       throw new ClientError(405, 'Cette méthode n’est pas disponible.');
     }
     if (pathname.startsWith('/api/')) throw new ClientError(404, 'Cette adresse est introuvable.');
-    return staticPage(request, response, pathname, clientDirectory, publicBase, publicPath);
+    return staticPage(
+      request,
+      response,
+      pathname,
+      clientDirectory,
+      publicBase,
+      publicPath,
+      assetCache,
+    );
   }
 
   const server = createServer(
@@ -445,7 +459,9 @@ export function createPoksinServer({
       clearInterval(leases);
       clearInterval(cleanup);
       for (const viewers of streams.values()) {
-        for (const response of viewers.keys()) response.end('retry: 500\n\n');
+        for (const response of viewers.keys()) {
+          response.end('retry: 500\nevent: handoff\ndata: {}\n\n');
+        }
       }
       streams.clear();
       server.close((error) => {

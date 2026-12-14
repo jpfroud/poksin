@@ -69,6 +69,34 @@ describe('Manches et tickets', () => {
     expect(() => act({ type: 'reset', roundId: original.id })).toThrow('La manche a changé');
   });
 
+  it('alterne carte et valeur libre et compte un seul vote par personne', () => {
+    const { add, act, guest, online, room, view } = setup();
+    add('Planifier');
+    const roundId = view().round.id;
+    const custom = { type: 'vote', roundId, customValue: 'card-2' } as const;
+    act(custom);
+    act({ type: 'mode', mode: 'free' });
+    expect(view().round.myCustomVote).toBeNull();
+    act({ type: 'mode', mode: 'tickets' });
+    expect(view().round).toMatchObject({ myVote: null, myCustomVote: 'card-2' });
+    act({ type: 'vote', roundId, cardId: 'card-5' });
+    expect(view().round).toMatchObject({ myVote: 'card-5', myCustomVote: null });
+    act(custom);
+    act({ type: 'vote', roundId, cardId: null });
+    expect(view().participants[0]?.voted).toBe(false);
+    expect(view().round.myCustomVote).toBeNull();
+    act({ type: 'set-auto-reveal', enabled: true });
+    act(custom);
+    expect(view().round.phase).toBe('voting');
+    applyAction(room, guest, { type: 'vote', roundId, cardId: 'card-2' }, online, now);
+    expect(view().round.phase).toBe('revealed');
+    expect(view().participants.map(({ vote }) => vote)).toEqual(['card-2', '2']);
+    expect(() => act(custom)).toThrow('clos');
+    act({ type: 'reset', roundId });
+    expect(view().round.myCustomVote).toBeNull();
+    expect(() => act(custom)).toThrow('La manche a changé');
+  });
+
   it('garde un jeu de cartes par manche commencée après une modification', () => {
     const { add, act, view } = setup();
     add('Créer le planning');
@@ -127,6 +155,22 @@ describe('Manches et tickets', () => {
 });
 
 describe('Conservation des salles', () => {
+  it('conserve un siège par votant et expire les connexions sans renouvellement', () => {
+    const store = new RoomStore(':memory:');
+    try {
+      store.register('salle', 'Léa', now);
+      store.register('salle', 'Léa', now);
+      store.register('autre', 'Éli', now);
+      expect(store.online('salle', now)).toEqual(new Set(['Léa']));
+      store.renew(new Map([['salle', new Set(['Léa'])]]), now + 10_000);
+      expect(store.online('autre', now + 10_000)).toEqual(new Set());
+      expect(store.online('salle', now + 34_999)).toEqual(new Set(['Léa']));
+      expect(store.online('salle', now + 35_000)).toEqual(new Set());
+    } finally {
+      store.close();
+    }
+  });
+
   it('expire 90 jours après l’activité et supprime la donnée périmée', () => {
     const store = new RoomStore(':memory:');
     try {

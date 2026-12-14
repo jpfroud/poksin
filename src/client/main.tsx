@@ -23,6 +23,7 @@ function App() {
         : 'missing',
   );
   const [connected, setConnected] = useState(false);
+  const [streamVersion, setStreamVersion] = useState(0);
   const [room, setRoom] = useState<RoomView | null>(null);
   const [failure, setFailure] = useState('');
   const live = useRef(false);
@@ -58,12 +59,21 @@ function App() {
   useEffect(() => {
     if (!id || screen !== 'room') return;
     const exchange = new AbortController();
-    const stream = new EventSource(roomApi(id, '/events'));
+    const url = roomApi(id, '/events');
+    const stream = new EventSource(streamVersion ? `${url}?resume=${streamVersion}` : url);
+    let pending: number | undefined;
+    stream.addEventListener('handoff', () => {
+      // Le pod sortant a déjà été retiré de la Route. Rejoindre le suivant aussitôt.
+      stream.close();
+      live.current = false;
+      setStreamVersion((version) => version + 1);
+    });
     stream.addEventListener('room', (event: MessageEvent<string>) => {
       if (exchange.signal.aborted) return;
       try {
         const view = JSON.parse(event.data) as RoomView;
         if (view.id === id) {
+          window.clearTimeout(pending);
           live.current = true;
           setConnected(true);
           setRoom(view);
@@ -72,25 +82,42 @@ function App() {
         // The next complete snapshot can replace a malformed event.
       }
     });
-    stream.onerror = () => {
-      live.current = false;
-      setConnected(false);
+    const refresh = () => {
       void loadRoom(id, exchange.signal)
         .then((view) => {
           if (!exchange.signal.aborted && !live.current) setRoom(view);
         })
         .catch((caught: unknown) => {
-          if (exchange.signal.aborted || !(caught instanceof ApiError)) return;
+          if (exchange.signal.aborted || live.current) return;
+          setConnected(false);
+          if (!(caught instanceof ApiError)) return;
           if (caught.status === 401) setScreen('join');
           if (caught.status === 404) setScreen('missing');
         });
     };
+    if (streamVersion) {
+      // Sur une Route en cours de bascule, la première requête SSE peut rester
+      // en attente sans déclencher onerror. Relire la salle et renouveler le flux
+      // avant l'expiration du délai de grâce du siège.
+      refresh();
+      pending = window.setTimeout(() => {
+        stream.close();
+        setStreamVersion((version) => version + 1);
+      }, 1200);
+    }
+    stream.onerror = () => {
+      window.clearTimeout(pending);
+      live.current = false;
+      setConnected(false);
+      refresh();
+    };
     return () => {
+      window.clearTimeout(pending);
       exchange.abort();
       live.current = false;
       stream.close();
     };
-  }, [screen, id]);
+  }, [screen, id, streamVersion]);
 
   async function dispatch(action: RoomAction) {
     if (!id) return;

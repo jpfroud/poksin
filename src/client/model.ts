@@ -36,6 +36,7 @@ export type RoomView = {
     estimate: string | null;
     note: string;
     myVote: string | null;
+    myCustomVote: string | null;
   };
   history: {
     id: string;
@@ -51,6 +52,7 @@ export type RoomView = {
 
 export type RoomAction =
   | { type: 'vote'; roundId: string; cardId: string | null }
+  | { type: 'vote'; roundId: string; customValue: string }
   | { type: 'reveal' | 'reset' | 'next'; roundId: string }
   | { type: 'save'; roundId: string; estimate: string; note?: string }
   | { type: 'add-ticket'; title: string; reference?: string; description?: string }

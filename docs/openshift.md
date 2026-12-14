@@ -54,6 +54,8 @@ Conserver la Route supplémentaire et les valeurs propres au déploiement dans l
 
 ## Stockage et mise à jour
 
+Pour une instance de développement séparée, `node scripts/render-openshift.mjs IMAGE@sha256:DIGEST --dev` nomme les ressources `poksin-dev`, le volume `poksin-dev-data` et le ConfigMap facultatif `poksin-dev-config`. Vérifier les sélecteurs et le volume du rendu avant application.
+
 Le pod réserve `1m` de CPU et `128Mi` de mémoire. Sa limite mémoire est de `384Mi`. La `LimitRange` du projet peut fixer une limite CPU par défaut.
 
 **Première migration depuis 0.2.0 ou une version antérieure.** Ces images ignorent les présences des autres processus. Ne jamais les faire travailler simultanément avec la nouvelle image. Sauvegarder la base suivant [le guide d’exploitation](exploitation.md), vérifier la restauration sur une copie et convenir d’une fenêtre de maintenance. Une fois celle-ci autorisée, arrêter le déploiement, attendre la fin du pod et appliquer le manifeste de release après validation à blanc. Vérifier `/readyz` et la reprise d’une salle connue. Conserver le PVC. Le retour à une version sans présence partagée exige la même précaution.
@@ -62,4 +64,6 @@ Le pod réserve `1m` de CPU et `128Mi` de mémoire. Sa limite mémoire est de `3
 
 Le nouveau pod doit réussir `/readyz` pendant dix secondes avant le retrait de l’ancien. Les flux SSE se reconnectent et retrouvent le siège grâce au cookie. Vérifier le vote masqué sur deux navigateurs et les accès direct et préfixé. Les versions qui se chevauchent doivent conserver un schéma, un protocole et des ressources web compatibles. Cette stratégie ne protège pas d’une panne du nœud ou du volume.
 
-Pour revenir à une version, appliquer le manifeste de cette release après avoir vérifié sa compatibilité avec le schéma de la base. La CI réutilise le manifeste du dépôt avec `node scripts/render-openshift.mjs IMAGE@sha256:DIGEST` pour y inscrire le digest de chaque nouvelle version.
+**Passage aux votes libres.** La 0.3.0 ne comprend pas les nouveaux votes libres. Lors du premier passage en 0.4.0, attendre le retrait de l’ancien pod avant de les utiliser. Le cache `POKSIN_ASSET_CACHE` permet aux pods compatibles de servir les fichiers JS, CSS et polices des autres versions durant un remplacement. Le cookie du siège reste géré par Poksin.
+
+Pour revenir à une version, vérifier sa compatibilité avec le schéma et les votes conservés avant d’appliquer son manifeste. Si des votes libres ont été enregistrés, conserver une version compatible et privilégier une correction. Restaurer une sauvegarde plus ancienne perdrait les votes intervenus depuis. La CI réutilise le manifeste du dépôt avec `node scripts/render-openshift.mjs IMAGE@sha256:DIGEST` pour y inscrire le digest de chaque nouvelle version.

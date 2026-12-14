@@ -1,16 +1,16 @@
 # Parcours Poksin
 
-L’animateur crée une salle et partage le lien. Les participants choisissent un nom et rejoignent la salle. Chacun peut sélectionner une carte en privé. L’animateur révèle les cartes au groupe, mène la discussion et enregistre la valeur retenue. [Parcours public TeamRetro](https://planning-poker.teamretro.com/faq/)
+L’animateur crée une salle et partage le lien. Les participants choisissent un nom et rejoignent la salle. Chacun peut sélectionner une carte ou saisir une valeur en privé. L’animateur révèle les votes au groupe, mène la discussion et enregistre la valeur retenue. [Parcours public TeamRetro](https://planning-poker.teamretro.com/faq/)
 
 La création, la participation et la reprise se font sans compte. La salle expire 90 jours après la dernière activité. [Conservation TeamRetro](https://help.teamretro.com/article/463-planning-poker-privacy-security)
 
 ## Critères d’acceptation du premier parcours
 
 1. Un animateur crée une salle et un invité la rejoint depuis un autre navigateur. Les deux voient la présence et le sujet courant.
-2. L’invité peut changer son vote avant révélation. L’animateur et les autres participants voient son état de vote. Leurs réponses serveur excluent sa valeur jusqu’à la révélation.
+2. En mode **Tickets** comme en mode **Libre**, chaque votant peut choisir une carte ou saisir une **Valeur libre** de 24 caractères maximum, par exemple « 2,5 » ou « XL ». Il valide avec **Voter** ou la touche Entrée. Il peut modifier ou retirer son vote avant la révélation. Les autres participants, animateur compris, voient son état de vote. Le serveur leur masque sa valeur.
 3. L’animateur ajoute un ticket à la file depuis la salle pendant que la manche continue. Un titre suffit et la référence est facultative. Les cartes déjà choisies et l’élément courant restent disponibles.
-4. L’animateur bascule sur **Libre** depuis la salle. Un sujet discuté à l’oral peut recevoir une estimation et une note facultative. En revenant sur **Tickets**, l’équipe retrouve la file et les estimations.
-5. L’animateur enregistre la valeur retenue et peut lancer une nouvelle manche. Les invités ne peuvent pas révéler les votes ni décider de la valeur retenue.
+4. L’animateur bascule sur **Libre** depuis la salle. Un sujet discuté à l’oral peut recevoir une estimation et une note facultative. En revenant sur **Tickets**, l’équipe retrouve la file et les estimations. Chaque brouillon reste dans le navigateur pour sa manche tant que la page est ouverte.
+5. Après la révélation, l’animateur choisit parmi les cartes et les votes révélés ou saisit une autre valeur de 24 caractères maximum. Il enregistre l’estimation et peut lancer une nouvelle manche. Les invités ne peuvent pas révéler les votes ni décider de la valeur retenue.
 6. Un participant qui recharge la page récupère sa place et l’état de la manche. La reconnexion conserve les droits associés à sa place.
 7. L’animateur choisit un jeu de cartes. La personnalisation permet de modifier des valeurs, des libellés et l’apparence des cartes, avec aperçu.
 8. Les actions de vote, d’ajout et de bascule restent accessibles au clavier et sur mobile. La révélation est animée et s’affiche sans mouvement pour les personnes qui le demandent.

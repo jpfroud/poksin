@@ -33,6 +33,22 @@ test('le manifeste de release conserve le digest vérifié et la configuration p
   assert.ok(workflow.includes('gh release create "$GITHUB_REF_NAME" "$manifest"'));
 });
 
+test('le rendu de développement isole les sélecteurs, le volume et la configuration publique', () => {
+  const rendered = spawnSync(process.execPath, ['scripts/render-openshift.mjs', image, '--dev'], {
+    cwd: root,
+    encoding: 'utf8',
+  });
+  assert.equal(rendered.status, 0, rendered.stderr);
+  assert.ok(rendered.stdout.includes(`image: ${image}`));
+  assert.match(rendered.stdout, /claimName: poksin-dev-data/);
+  assert.match(rendered.stdout, /name: poksin-dev-config/);
+  assert.match(rendered.stdout, /name: POKSIN_ASSET_CACHE\s+value: \/var\/lib\/poksin\/assets/);
+  assert.doesNotMatch(
+    rendered.stdout,
+    /^\s+(?:name|app\.kubernetes\.io\/name|serviceAccountName|claimName): poksin(?:-data|-config)?$/m,
+  );
+});
+
 test('le manifeste de release refuse une image mutable ou une référence invalide', () => {
   for (const unpinned of [
     'docker.io/example/poksin:latest',
