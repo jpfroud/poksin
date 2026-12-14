@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,6 +26,7 @@ interface ServerOptions {
 interface Stream {
   participantId: string;
   pending: string | undefined;
+  sent?: string;
 }
 
 const BODY_LIMIT = 16 * 1024;
@@ -210,14 +211,13 @@ export function createPoksinServer({
   const store = new RoomStore(databasePath);
   const streams = new Map<string, Map<ServerResponse, Stream>>();
   let stopping = false;
+  let observed = store.dataVersion();
 
   function online(roomId: string) {
-    return new Set(
-      Array.from(streams.get(roomId)?.values() ?? [], (stream) => stream.participantId),
-    );
+    return store.online(roomId, now());
   }
 
-  function broadcast(room: Room) {
+  function broadcast(room: Room, changedOnly = false) {
     const viewers = streams.get(room.id);
     if (!viewers) return;
     const present = online(room.id);
@@ -231,13 +231,67 @@ export function createPoksinServer({
         continue;
       }
       const event = `event: room\ndata: ${JSON.stringify(roomView(room, viewer, present))}\n\n`;
+      if (changedOnly && stream.sent === event) continue;
+      stream.sent = event;
       // Keep only the latest unsent snapshot when a client takes longer to read.
       if (response.writableNeedDrain) stream.pending = event;
       else response.write(event);
     }
   }
 
+  function disconnected(roomId: string, instant: number) {
+    const latest = store.read(roomId, instant);
+    const present = store.online(roomId, instant);
+    if (!present.size) return;
+    const next = updatePresence(latest, present)
+      ? store.modify(roomId, instant, (current) =>
+          updatePresence(current, store.online(roomId, instant)),
+        ).room
+      : latest;
+    broadcast(next, true);
+  }
+
+  // Other processes commit votes and presence through the same WAL. Rebuild
+  // each private view locally instead of sharing an unfiltered SSE payload.
+  const changes = setInterval(() => {
+    if (!streams.size) return;
+    try {
+      const version = store.dataVersion();
+      if (version === observed) return;
+      for (const [id, viewers] of streams) {
+        try {
+          broadcast(store.read(id, now()), true);
+        } catch (error) {
+          if (!(error instanceof ClientError)) throw error;
+          for (const response of viewers.keys()) response.end();
+        }
+      }
+      observed = version;
+    } catch (error) {
+      console.error('Échec de la synchronisation Poksin', error);
+    }
+  }, 300).unref();
+
+  const leases = setInterval(() => {
+    const instant = now();
+    try {
+      const seats = new Map<string, Set<string>>();
+      for (const [id, viewers] of streams)
+        seats.set(id, new Set(Array.from(viewers.values(), (stream) => stream.participantId)));
+      for (const id of store.renew(seats, instant)) {
+        try {
+          disconnected(id, instant);
+        } catch (error) {
+          if (!(error instanceof ClientError)) throw error;
+        }
+      }
+    } catch (error) {
+      console.error('Échec du renouvellement des présences Poksin', error);
+    }
+  }, 5000).unref();
+
   function connect(room: Room, participantId: string, response: ServerResponse) {
+    store.register(room.id, participantId, now());
     const viewers = streams.get(room.id) ?? new Map<ServerResponse, Stream>();
     const stream: Stream = { participantId, pending: undefined };
     viewers.set(response, stream);
@@ -251,15 +305,13 @@ export function createPoksinServer({
     response.on('close', () => {
       viewers.delete(response);
       if (!viewers.size) streams.delete(room.id);
-      if (stopping || !viewers.size) return;
+      // Keep the lease across a server handoff so a temporarily disconnected
+      // voter cannot cause an early reveal while EventSource reconnects.
+      if (stopping || Array.from(viewers.values()).some((v) => v.participantId === participantId))
+        return;
       try {
-        const instant = now();
-        const latest = store.read(room.id, instant);
-        const present = online(room.id);
-        const next = updatePresence(latest, present)
-          ? store.modify(room.id, instant, (current) => updatePresence(current, present)).room
-          : latest;
-        broadcast(next);
+        store.unregister(room.id, participantId);
+        disconnected(room.id, now());
       } catch (error) {
         if (!(error instanceof ClientError))
           console.error('Échec du suivi de présence Poksin', error);
@@ -308,6 +360,16 @@ export function createPoksinServer({
     const method = request.method;
     if (pathname === '/healthz' && (method === 'GET' || method === 'HEAD'))
       return json(response, 200, { ok: true });
+    if (pathname === '/readyz' && (method === 'GET' || method === 'HEAD')) {
+      try {
+        await access(join(clientDirectory, 'index.html'));
+        store.ready();
+        if (!stopping) return json(response, 200, { ok: true });
+      } catch {
+        /* Readiness fails until the bundle and database are accessible. */
+      }
+      return json(response, 503, { ok: false });
+    }
     if (pathname === '/api/rooms' && method === 'POST') {
       const { name, title } = parseCreate(await body(request));
       const { room, seat } = createRoom(name, title);
@@ -333,9 +395,9 @@ export function createPoksinServer({
       if (method === 'POST' && path === 'actions') {
         const action = parseAction(await body(request));
         const instant = now();
-        const present = online(roomId);
         const { room, result: participant } = store.modify(roomId, instant, (current) => {
           const actor = requireSeat(current, token);
+          const present = store.online(roomId, instant);
           present.add(actor.id);
           applyAction(current, actor, action, present, instant);
           return actor;
@@ -379,9 +441,11 @@ export function createPoksinServer({
     closing ??= new Promise<void>((resolve, reject) => {
       stopping = true;
       clearInterval(heartbeat);
+      clearInterval(changes);
+      clearInterval(leases);
       clearInterval(cleanup);
       for (const viewers of streams.values()) {
-        for (const response of viewers.keys()) response.end();
+        for (const response of viewers.keys()) response.end('retry: 500\n\n');
       }
       streams.clear();
       server.close((error) => {

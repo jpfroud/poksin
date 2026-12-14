@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
 import { ClientError } from './errors.js';
 import type { Room } from './room.js';
 
@@ -8,11 +9,12 @@ export const INACTIVITY_MILLISECONDS = 90 * 24 * 60 * 60 * 1000;
 
 export class RoomStore {
   private readonly db: DatabaseSync;
+  private readonly owner = randomUUID();
 
   constructor(path: string) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
+    this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;');
     const version = this.db.prepare('PRAGMA user_version').get()?.user_version;
     if (version === 0) {
       this.db.exec(`
@@ -29,6 +31,60 @@ export class RoomStore {
     } else if (version !== 1) {
       this.db.close();
       throw new Error('Version de la base de données Poksin incompatible.');
+    }
+    // Additive schema. Leases never contain tokens or votes. SQLite WAL requires
+    // local file locking and both processes on the same node.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS presence (
+        owner TEXT NOT NULL, room_id TEXT NOT NULL, seat TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        PRIMARY KEY(owner, room_id, seat)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS presence_by_room ON presence(room_id, expires_at);
+    `);
+  }
+
+  dataVersion() {
+    return this.db.prepare('PRAGMA data_version').get()!.data_version;
+  }
+
+  ready() {
+    this.db.prepare('SELECT id FROM rooms LIMIT 1').get();
+  }
+
+  register(roomId: string, seat: string, now: number) {
+    this.db
+      .prepare('INSERT OR REPLACE INTO presence VALUES (?, ?, ?, ?)')
+      .run(this.owner, roomId, seat, now + 25_000);
+  }
+
+  unregister(roomId: string, seat: string) {
+    this.db
+      .prepare('DELETE FROM presence WHERE owner=? AND room_id=? AND seat=?')
+      .run(this.owner, roomId, seat);
+  }
+
+  online(roomId: string, now: number) {
+    const rows = this.db
+      .prepare('SELECT DISTINCT seat FROM presence WHERE room_id=? AND expires_at>?')
+      .all(roomId, now);
+    return new Set(rows.map((row) => String(row.seat)));
+  }
+
+  renew(seats: Map<string, Set<string>>, now: number) {
+    // Refresh from the actual connections, even after a pause longer than the lease.
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare('DELETE FROM presence WHERE owner=?').run(this.owner);
+      for (const [roomId, ids] of seats) for (const id of ids) this.register(roomId, id, now);
+      const expired = this.db
+        .prepare('DELETE FROM presence WHERE expires_at<=? RETURNING room_id')
+        .all(now);
+      this.db.exec('COMMIT');
+      return new Set(expired.map((row) => String(row.room_id)));
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
     }
   }
 
@@ -77,7 +133,7 @@ export class RoomStore {
   }
 
   close() {
-    this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    this.db.exec('PRAGMA wal_checkpoint(PASSIVE)');
     this.db.close();
   }
 }

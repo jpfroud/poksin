@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createPoksinServer } from '../../src/server/http.js';
 import type { roomView } from '../../src/server/room.js';
-import { INACTIVITY_MILLISECONDS } from '../../src/server/store.js';
+import { INACTIVITY_MILLISECONDS, RoomStore } from '../../src/server/store.js';
 
 type View = ReturnType<typeof roomView>;
 type Options = Parameters<typeof createPoksinServer>[0];
@@ -87,6 +87,82 @@ async function stream(url: string, seat: string) {
 }
 
 describe('Serveur Poksin', () => {
+  it('distingue disponibilité de la page, de la base et vitalité', async () => {
+    const clientDirectory = await fixtureDirectory();
+    const { read } = await start({ clientDirectory });
+    expect((await read('/healthz')).status).toBe(200);
+    expect((await read('/readyz')).status).toBe(503);
+    await writeFile(join(clientDirectory, 'index.html'), '<title>Poksin</title>');
+    expect((await read('/readyz')).status).toBe(200);
+  });
+
+  it('expire une présence orpheline sans perdre celle du nouveau serveur', async () => {
+    const file = join(await fixtureDirectory(), 'presences.sqlite');
+    const old = new RoomStore(file);
+    old.register('table', 'parti', 1000);
+    old.register('table', 'revenu', 1000);
+    old.close();
+    const next = new RoomStore(file);
+    try {
+      const local = new Map([['table', new Set(['revenu'])]]);
+      expect(next.renew(local, 15000).size).toBe(0);
+      expect(next.online('table', 15000)).toEqual(new Set(['parti', 'revenu']));
+      expect(next.renew(local, 26001)).toEqual(new Set(['table']));
+      expect(next.online('table', 26001)).toEqual(new Set(['revenu']));
+      expect(next.renew(local, 32000).size).toBe(0);
+      next.unregister('table', 'revenu');
+      expect(next.online('table', 32000).size).toBe(0);
+    } finally {
+      next.close();
+    }
+  });
+
+  it('garde les votes masqués et synchronise les flux entre deux serveurs compatibles', async () => {
+    const databasePath = join(await fixtureDirectory(), 'partage.sqlite');
+    const a = await start({ databasePath });
+    const made = await a.post('/api/rooms', { name: 'Nora' });
+    const host = cookie(made);
+    const path = '/api/rooms/' + (await view(made, 201)).id;
+    const guest = cookie(await a.post(path + '/join', { name: 'Éli' }));
+    const ticket = await view(
+      await a.post(path + '/actions', { type: 'add-ticket', title: 'Bascule' }, host),
+    );
+    const roundId = ticket.round.id;
+    await view(await a.post(path + '/actions', { type: 'set-auto-reveal', enabled: true }, host));
+    const left = await stream(a.url + path + '/events', host);
+    await left.next();
+    const b = await start({ databasePath });
+    const right = await stream(b.url + path + '/events', guest);
+    try {
+      expect((await right.next()).participants.map((p) => p.online)).toEqual([true, true]);
+      expect((await left.next()).participants.map((p) => p.online)).toEqual([true, true]);
+      const one = await view(
+        await b.post(path + '/actions', { type: 'vote', roundId, cardId: 'card-5' }, guest),
+      );
+      expect(one.round.phase).toBe('voting');
+      const masked = await left.next();
+      expect(masked.participants[1]).not.toHaveProperty('vote');
+      expect(masked.round.myVote).toBeNull();
+      expect((await right.next()).round.myVote).toBe('card-5');
+      await a.app.close();
+      expect((await view(await b.read(path, guest))).round.phase).toBe('voting');
+      const back = await stream(b.url + path + '/events', host);
+      try {
+        expect((await back.next()).participants.every((p) => p.online)).toBe(true);
+        const two = await view(
+          await b.post(path + '/actions', { type: 'vote', roundId, cardId: 'card-2' }, host),
+        );
+        expect(two.round.phase).toBe('revealed');
+        expect(two.participants[1]?.vote).toBe('8');
+      } finally {
+        back.abort();
+      }
+    } finally {
+      left.abort();
+      right.abort();
+    }
+  });
+
   it('adapte les ressources et cookies à l’hôte public configuré après réécriture du proxy', async () => {
     const clientDirectory = await fixtureDirectory();
     await writeFile(
