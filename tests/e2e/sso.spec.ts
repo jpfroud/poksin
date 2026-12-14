@@ -79,8 +79,11 @@ test('le SSO permet de créer, retrouver et rejoindre une salle depuis une invit
   } finally {
     try {
       if (app.exitCode === null && app.signalCode === null) {
+        // Fermer le flux navigateur avant de retirer le serveur isolé en mémoire.
+        // Comme le test de redémarrage, ne pas déclencher de reconnexion SSE au nettoyage.
+        await page.close();
         const exited = once(app, 'exit', { signal: AbortSignal.timeout(5000) });
-        app.kill();
+        app.kill('SIGKILL');
         await exited;
       }
     } finally {
