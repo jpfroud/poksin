@@ -8,28 +8,30 @@ Configurer `DOCKERHUB_USERNAME` dans les variables GitHub Actions et `DOCKERHUB_
 
 ## Déployer dans un projet OpenShift
 
-Depuis la racine du dépôt, utiliser [le manifeste OpenShift](../k8s/openshift/poksin.yaml). Il référence l’image Docker Hub par digest. Dans une session PowerShell où `oc` est authentifié, renseigner l’URL de l’API du cluster et le namespace de destination.
+Télécharger `poksin-openshift.yaml` depuis la release. Il contient le digest vérifié par la CI. Le [modèle source](../k8s/openshift/poksin.yaml) doit être rendu par la CI avant utilisation. Vérifier les conditions de mise à jour ci-dessous avant de toucher un déploiement existant. Dans une session PowerShell où `oc` est authentifié, renseigner l’URL de l’API du cluster et le namespace de destination.
 
 ```powershell
 $serveur = Read-Host "URL de l’API OpenShift"
 $projet = Read-Host 'Namespace du projet'
-$manifeste = 'k8s/openshift/poksin.yaml'
+$manifeste = 'poksin-openshift.yaml'
 $registre = (Read-Host "Nom d’hôte du registre du cluster, ou Entrée pour Docker Hub").Trim()
 
 if ($registre) {
     $image = Select-String -LiteralPath $manifeste -Pattern '^\s+image:\s+docker\.io/(\S+)\s*$'
     $reference = $image.Matches[0].Groups[1].Value
-    $yaml = node scripts/render-openshift.mjs "$registre/$reference"
-    if ($LASTEXITCODE -ne 0) { throw 'Génération du manifeste impossible.' }
+    if (-not $reference -or $registre -notmatch '^[A-Za-z0-9.-]+(:[0-9]+)?$') { throw 'Image ou registre invalide.' }
+    $yaml = (Get-Content -Raw -LiteralPath $manifeste).Replace("docker.io/$reference", "$registre/$reference")
     $manifeste = Join-Path ([IO.Path]::GetTempPath()) 'poksin-openshift-local.yaml'
     $yaml | Set-Content -LiteralPath $manifeste -Encoding utf8
 }
 
+$strategie = oc --server=$serveur --namespace=$projet get deployment/poksin --ignore-not-found -o 'jsonpath={.spec.strategy.type}'
+if ($LASTEXITCODE -ne 0 -or ($strategie -and $strategie -ne 'RollingUpdate')) { throw 'Vérifier la première migration avant de poursuivre.' }
 oc --server=$serveur --namespace=$projet apply --dry-run=server -f $manifeste
 if ($LASTEXITCODE -ne 0) { throw 'Échec du dry-run OpenShift.' }
 oc --server=$serveur --namespace=$projet apply -f $manifeste
 if ($LASTEXITCODE -ne 0) { throw 'Échec du déploiement OpenShift.' }
-oc --server=$serveur --namespace=$projet rollout status deployment/poksin --timeout=5m
+oc --server=$serveur --namespace=$projet rollout status deployment/poksin --timeout=11m
 if ($LASTEXITCODE -ne 0) { throw 'Le déploiement Poksin ne devient pas prêt.' }
 oc --server=$serveur --namespace=$projet get route poksin -o jsonpath='{.spec.host}'
 ```
@@ -37,8 +39,6 @@ oc --server=$serveur --namespace=$projet get route poksin -o jsonpath='{.spec.ho
 Pour utiliser un registre interne, saisir uniquement son nom d’hôte, sans `https://` ni chemin. La commande conserve le chemin de l’image et son digest, puis écrit le manifeste adapté dans le répertoire temporaire du poste.
 
 Ouvrir l’hôte retourné en HTTPS. `GET /healthz` doit répondre `{"ok":true}`. Partager l’adresse HTTPS de la salle pour tester l’invitation sur deux postes. L’application utilise la Route TLS pour les cookies sécurisés et maintient le flux SSE pour synchroniser les votes.
-
-Pour déployer une version publiée, télécharger `poksin-openshift.yaml` depuis la release et utiliser ce fichier comme `$manifeste`. Si le cluster utilise un registre interne, remplacer localement le nom d’hôte sur la ligne `image:` en conservant le chemin de l’image et son digest.
 
 Si le dépôt Docker Hub est privé, créer un secret de pull dans le namespace avec un accès en lecture. Lier ce secret au compte de service `poksin` avec `oc --server=$serveur --namespace=$projet secrets link poksin poksin-dockerhub --for=pull`, puis relancer le déploiement. Utiliser un jeton de pull distinct du jeton de publication GitHub Actions. [Registres privés OpenShift](https://docs.redhat.com/en/documentation/openshift_container_platform/4.20/html/images/managing-images)
 
@@ -52,12 +52,14 @@ oc --server=$serveur --namespace=$projet create configmap poksin-config --from-l
 
 Conserver la Route supplémentaire et les valeurs propres au déploiement dans la configuration de l’environnement, hors du dépôt applicatif public. La Route doit joindre le même Service et retirer le préfixe avant d’envoyer la requête à l’application ; avec le routeur OpenShift, utiliser l’annotation `haproxy.router.openshift.io/rewrite-target: /`. Les mises à jour ordinaires du manifeste gardent la référence au ConfigMap. L’application sélectionne le préfixe uniquement pour l’hôte exact configuré, et utilise la racine pour les autres hôtes.
 
-Après autorisation de la fenêtre d’interruption nécessaire au pod SQLite, appliquer le manifeste épinglé de la version choisie. Aucun paramètre d’environnement n’est publié par la CI.
-
 ## Stockage et mise à jour
 
 Le pod réserve `1m` de CPU et `128Mi` de mémoire. Sa limite mémoire est de `384Mi`. La `LimitRange` du projet peut fixer une limite CPU par défaut.
 
-Le manifeste crée le volume `poksin-data` de 1 Gio avec la classe RWO par défaut du projet. Le déploiement utilise un seul pod et la stratégie `Recreate`. Chaque mise à jour interrompt brièvement la connexion et réutilise la base SQLite du PVC. Les navigateurs se reconnectent au démarrage du nouveau pod. Conserver le PVC lors d’une mise à jour ou d’un redéploiement. Sauvegarder la base suivant [le guide d’exploitation](exploitation.md) avant une mise à jour qui change le schéma.
+**Première migration depuis 0.2.0 ou une version antérieure.** Ces images ignorent les présences des autres processus. Ne jamais les faire travailler simultanément avec la nouvelle image. Sauvegarder la base suivant [le guide d’exploitation](exploitation.md), vérifier la restauration sur une copie et convenir d’une fenêtre de maintenance. Une fois celle-ci autorisée, arrêter le déploiement, attendre la fin du pod et appliquer le manifeste de release après validation à blanc. Vérifier `/readyz` et la reprise d’une salle connue. Conserver le PVC. Le retour à une version sans présence partagée exige la même précaution.
+
+**Mises à jour suivantes.** Garder une réplique et réserver la place d’un second pod pendant la mise à jour. Le volume bloc `poksin-data` de 1 Gio en ReadWriteOnce doit accepter deux montages sur le même nœud avec les verrous locaux SQLite WAL. L’affinité obligatoire place les deux pods sur ce nœud. Un stockage réseau de fichiers ou un volume ReadWriteOncePod ne convient pas. En cas de manque de ressources, conserver l’ancien pod et résoudre la contrainte de placement.
+
+Le nouveau pod doit réussir `/readyz` pendant dix secondes avant le retrait de l’ancien. Les flux SSE se reconnectent et retrouvent le siège grâce au cookie. Vérifier le vote masqué sur deux navigateurs et les accès direct et préfixé. Les versions qui se chevauchent doivent conserver un schéma, un protocole et des ressources web compatibles. Cette stratégie ne protège pas d’une panne du nœud ou du volume.
 
 Pour revenir à une version, appliquer le manifeste de cette release après avoir vérifié sa compatibilité avec le schéma de la base. La CI réutilise le manifeste du dépôt avec `node scripts/render-openshift.mjs IMAGE@sha256:DIGEST` pour y inscrire le digest de chaque nouvelle version.

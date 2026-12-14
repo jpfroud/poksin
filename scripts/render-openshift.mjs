@@ -10,8 +10,8 @@ if (process.argv.length !== 3 || !pinnedImage.test(image ?? '')) {
   const template = await readFile(new URL('../k8s/openshift/poksin.yaml', import.meta.url), 'utf8');
   const imageField = /^([ \t]+image: )(\S+)(?=\r?$)/gm;
   const fields = [...template.matchAll(imageField)];
-  if (fields.length !== 1 || !pinnedImage.test(fields[0][2])) {
-    throw new Error('Le manifeste doit contenir une seule image épinglée par digest.');
+  if (fields.length !== 1 || fields[0][2] !== 'POKSIN_RELEASE_IMAGE') {
+    throw new Error('Le modèle doit contenir un emplacement pour l’image de release.');
   }
   process.stdout.write(template.replace(imageField, (_, prefix) => prefix + image));
 }

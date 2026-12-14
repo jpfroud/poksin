@@ -15,6 +15,14 @@ test('le manifeste de release conserve le digest vérifié et la configuration p
   const base = rendered.stdout;
   assert.equal((base.match(/^\s+image:/gm) ?? []).length, 1);
   assert.ok(base.includes(`image: ${image}`));
+  assert.match(base, /replicas: 1\s+revisionHistoryLimit: 2\s+minReadySeconds: 10/);
+  assert.match(base, /type: RollingUpdate\s+rollingUpdate:\s+maxUnavailable: 0\s+maxSurge: 1/);
+  assert.match(
+    base,
+    /requiredDuringSchedulingIgnoredDuringExecution:\s+- topologyKey: kubernetes\.io\/hostname\s+labelSelector:\s+matchLabels:\s+app\.kubernetes\.io\/name: poksin/,
+  );
+  assert.match(base, /readinessProbe:\s+httpGet: \{ path: \/readyz,/);
+  assert.match(base, /preStop:\s+exec:\s+command: .*10000/);
   assert.match(
     base,
     /name: POKSIN_PUBLIC_URL\s+valueFrom:\s+configMapKeyRef:\s+name: poksin-config\s+key: POKSIN_PUBLIC_URL\s+optional: true/,
