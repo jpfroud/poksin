@@ -14,9 +14,11 @@ import {
   type Room,
 } from './room.js';
 import { RoomStore } from './store.js';
+import { Sso, type SsoOptions } from './sso.js';
 import { parseAction, parseCreate, parseJoin } from './validation.js';
 
 interface ServerOptions {
+  sso?: SsoOptions;
   databasePath: string;
   clientDirectory?: string;
   assetCache?: string;
@@ -26,6 +28,7 @@ interface ServerOptions {
 }
 
 interface Stream {
+  sessionKey?: string;
   participantId: string;
   pending: string | undefined;
   sent?: string;
@@ -135,8 +138,8 @@ function setToken(
   );
 }
 
-function requireSeat(room: Room, token: string | undefined) {
-  const participant = getParticipant(room, token);
+function requireSeat(room: Room, token: string | undefined, account?: string) {
+  const participant = getParticipant(room, token, account);
   if (!participant) throw new ClientError(401, 'Rejoignez cette salle pour y participer.');
   return participant;
 }
@@ -148,6 +151,7 @@ async function staticPage(
   directory: string,
   publicBase: string,
   knownPublicBase: string,
+  withSso: boolean,
   assetCache?: string,
 ) {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
@@ -175,6 +179,10 @@ async function staticPage(
       const html = contents
         .toString('utf8')
         .replace(
+          '</head>',
+          withSso ? '<meta name="poksin-sso" content="enabled"></head>' : '</head>',
+        )
+        .replace(
           'name="poksin-base" content="/" data-public-base=""',
           `name="poksin-base" content="${publicBase}/" data-public-base="${knownPublicBase}"`,
         )
@@ -195,6 +203,7 @@ async function staticPage(
 }
 
 export function createPoksinServer({
+  sso,
   databasePath,
   clientDirectory = fileURLToPath(new URL('../client/', import.meta.url)),
   assetCache,
@@ -215,6 +224,7 @@ export function createPoksinServer({
     throw new Error('Variable POKSIN_PUBLIC_URL invalide.');
   const publicPath = publicAddress?.pathname.replace(/\/$/, '') ?? '';
   const store = new RoomStore(databasePath);
+  const auth = sso ? new Sso(sso, store.authStore(), now) : undefined;
   const streams = new Map<string, Map<ServerResponse, Stream>>();
   let stopping = false;
   let observed = store.dataVersion();
@@ -223,12 +233,27 @@ export function createPoksinServer({
     return store.online(roomId, now());
   }
 
+  function validStream(response: ServerResponse, stream: Stream) {
+    if (response.writableEnded) return false;
+    if (!stream.sessionKey || auth?.active(stream.sessionKey)) return true;
+    stream.pending = undefined;
+    response.end('event: signed-out\ndata: {}\n\n');
+    return false;
+  }
+
+  function expireStreams() {
+    if (!auth) return;
+    for (const viewers of streams.values()) {
+      for (const [response, stream] of viewers) validStream(response, stream);
+    }
+  }
+
   function broadcast(room: Room, changedOnly = false) {
     const viewers = streams.get(room.id);
     if (!viewers) return;
     const present = online(room.id);
     for (const [response, stream] of viewers) {
-      if (response.writableEnded) continue;
+      if (!validStream(response, stream)) continue;
       const viewer = room.participants.find(
         (participant) => participant.id === stream.participantId,
       );
@@ -264,6 +289,7 @@ export function createPoksinServer({
     try {
       const version = store.dataVersion();
       if (version === observed) return;
+      expireStreams();
       for (const [id, viewers] of streams) {
         try {
           broadcast(store.read(id, now()), true);
@@ -282,6 +308,7 @@ export function createPoksinServer({
     const instant = now();
     try {
       const seats = new Map<string, Set<string>>();
+      expireStreams();
       for (const [id, viewers] of streams)
         seats.set(id, new Set(Array.from(viewers.values(), (stream) => stream.participantId)));
       for (const id of store.renew(seats, instant)) {
@@ -296,14 +323,19 @@ export function createPoksinServer({
     }
   }, 5000).unref();
 
-  function connect(room: Room, participantId: string, response: ServerResponse) {
+  function connect(
+    room: Room,
+    participantId: string,
+    response: ServerResponse,
+    sessionKey?: string,
+  ) {
     store.register(room.id, participantId, now());
     const viewers = streams.get(room.id) ?? new Map<ServerResponse, Stream>();
-    const stream: Stream = { participantId, pending: undefined };
+    const stream: Stream = { participantId, pending: undefined, sessionKey };
     viewers.set(response, stream);
     streams.set(room.id, viewers);
     response.on('drain', () => {
-      if (stream.pending && !response.writableEnded) {
+      if (stream.pending && validStream(response, stream)) {
         response.write(stream.pending);
         stream.pending = undefined;
       }
@@ -342,6 +374,7 @@ export function createPoksinServer({
 
   function prune() {
     try {
+      auth?.prune();
       for (const id of store.prune(now())) {
         const viewers = streams.get(id);
         streams.delete(id);
@@ -359,11 +392,26 @@ export function createPoksinServer({
     const url = request.url ?? '/';
     if (!url.startsWith('/') || url.startsWith('//'))
       throw new ClientError(400, 'Adresse de requête invalide.');
-    const { pathname } = new URL(url, 'http://localhost');
+    const parsed = new URL(url, 'http://localhost');
+    const { pathname } = parsed;
     // The configured reverse proxy preserves Host and strips its public path.
     const publicBase =
       publicAddress?.host === request.headers.host?.toLowerCase() ? publicPath : '';
     const method = request.method;
+    const provider = auth?.matches(request, publicBase) ? auth : undefined;
+    if (provider && pathname.startsWith('/api/auth/')) {
+      await provider.handle(request, response, parsed);
+      if (pathname === '/api/auth/logout' || pathname === '/api/auth/callback') expireStreams();
+      return;
+    }
+    function currentSession() {
+      const session = provider?.read(request);
+      const expected = request.headers['x-poksin-auth'];
+      if (expected !== undefined && expected !== (session?.sessionId ?? 'guest')) {
+        throw new ClientError(401, 'Votre session a changé. Reconnectez-vous.');
+      }
+      return session;
+    }
     if (pathname === '/healthz' && (method === 'GET' || method === 'HEAD'))
       return json(response, 200, { ok: true });
     if (pathname === '/readyz' && (method === 'GET' || method === 'HEAD')) {
@@ -377,38 +425,48 @@ export function createPoksinServer({
       return json(response, 503, { ok: false });
     }
     if (pathname === '/api/rooms' && method === 'POST') {
-      const { name, title } = parseCreate(await body(request));
-      const { room, seat } = createRoom(name, title);
+      const input = await body(request);
+      const session = currentSession();
+      const { name, title } = parseCreate(input, session?.name);
+      const { room, seat } = createRoom(name, title, session?.account);
       store.create(room, now());
-      setToken(response, room.id, seat.token, secureCookies, publicBase);
+      if (!session) setToken(response, room.id, seat.token, secureCookies, publicBase);
       return json(response, 201, roomView(room, seat.participant, online(room.id)));
     }
     const match = apiRoom.exec(pathname);
     if (match) {
       const roomId = match[1]!;
       const path = match[2];
+      const input =
+        method === 'POST' && (path === 'join' || path === 'actions')
+          ? await body(request)
+          : undefined;
+      const session = currentSession();
       const token = getToken(request, roomId);
       if (method === 'POST' && path === 'join') {
-        const details = parseJoin(await body(request));
+        const details = parseJoin(input, session?.name);
         const { room, result: seat } = store.modify(roomId, now(), (current) => {
-          const known = getParticipant(current, token);
-          return known && token ? { participant: known, token } : addParticipant(current, details);
+          const known = getParticipant(current, token, session?.account);
+          return known
+            ? { participant: known, token }
+            : addParticipant(current, details, 'participant', session?.account);
         });
-        setToken(response, roomId, seat.token, secureCookies, publicBase);
+        if (!session && seat.token)
+          setToken(response, roomId, seat.token, secureCookies, publicBase);
         broadcast(room);
         return json(response, 200, roomView(room, seat.participant, online(roomId)));
       }
       if (method === 'POST' && path === 'actions') {
-        const action = parseAction(await body(request));
+        const action = parseAction(input);
         const instant = now();
         const { room, result: participant } = store.modify(roomId, instant, (current) => {
-          const actor = requireSeat(current, token);
+          const actor = requireSeat(current, token, session?.account);
           const present = store.online(roomId, instant);
           present.add(actor.id);
           applyAction(current, actor, action, present, instant);
           return actor;
         });
-        setToken(response, roomId, token!, secureCookies, publicBase);
+        if (!session && token) setToken(response, roomId, token, secureCookies, publicBase);
         broadcast(room);
         return json(response, 200, roomView(room, participant, online(roomId)));
       }
@@ -416,10 +474,10 @@ export function createPoksinServer({
         checkOrigin(request);
         const instant = now();
         const room = store.read(roomId, instant);
-        const participant = requireSeat(room, token);
+        const participant = requireSeat(room, token, session?.account);
         store.touch(roomId, instant);
-        setToken(response, roomId, token!, secureCookies, publicBase);
-        if (path === 'events') return connect(room, participant.id, response);
+        if (!session && token) setToken(response, roomId, token, secureCookies, publicBase);
+        if (path === 'events') return connect(room, participant.id, response, session?.key);
         return json(response, 200, roomView(room, participant, online(roomId)));
       }
       throw new ClientError(405, 'Cette méthode n’est pas disponible.');
@@ -432,6 +490,7 @@ export function createPoksinServer({
       clientDirectory,
       publicBase,
       publicPath,
+      !!provider,
       assetCache,
     );
   }

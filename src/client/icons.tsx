@@ -61,6 +61,7 @@ const paths: Record<string, ReactNode> = {
       <path d="M8 10V7a4 4 0 1 1 8 0v3m-4 4v2" />
     </>
   ),
+  logout: <path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m-1-8h12m-5-5 5 5-5 5" />,
   plus: <path d="M12 5v14M5 12h14" />,
   refresh: (
     <>

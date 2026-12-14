@@ -3,11 +3,12 @@ import { createRoot } from 'react-dom/client';
 import '@fontsource-variable/dm-sans';
 import '@fontsource-variable/bricolage-grotesque';
 import './style.css';
-import { ApiError, errorMessage, loadRoom, roomApi, sendAction } from './api';
+import { ApiError, errorMessage, loadRoom, roomApi, sendAction, ssoEnabled } from './api';
 import { Home, Join } from './Entrance';
 import { Icon } from './icons';
 import { readRoomId, roomPath, type RoomAction, type RoomView } from './model';
 import { Room } from './Room';
+import { useSession } from './Session';
 import { Logo } from './ui';
 import { appBase, appPath } from './paths';
 
@@ -27,6 +28,7 @@ function App() {
   const [room, setRoom] = useState<RoomView | null>(null);
   const [failure, setFailure] = useState('');
   const live = useRef(false);
+  const session = useSession(screen === 'room');
 
   function enter(view: RoomView) {
     setId(view.id);
@@ -36,7 +38,7 @@ function App() {
   }
 
   useEffect(() => {
-    if (!id || screen !== 'loading') return;
+    if (!id || screen !== 'loading' || session.loading) return;
     const request = new AbortController();
     void loadRoom(id, request.signal)
       .then((view) => {
@@ -54,7 +56,7 @@ function App() {
         }
       });
     return () => request.abort();
-  }, [screen, id]);
+  }, [screen, id, session.loading, session.sessionId]);
 
   useEffect(() => {
     if (!id || screen !== 'room') return;
@@ -62,6 +64,14 @@ function App() {
     const url = roomApi(id, '/events');
     const stream = new EventSource(streamVersion ? `${url}?resume=${streamVersion}` : url);
     let pending: number | undefined;
+    function signedOut() {
+      window.clearTimeout(pending);
+      stream.close();
+      exchange.abort();
+      live.current = false;
+      window.location.replace(appPath('/'));
+    }
+    if (ssoEnabled) stream.addEventListener('signed-out', signedOut);
     stream.addEventListener('handoff', () => {
       // Le pod sortant a déjà été retiré de la Route. Rejoindre le suivant aussitôt.
       stream.close();
@@ -91,7 +101,10 @@ function App() {
           if (exchange.signal.aborted || live.current) return;
           setConnected(false);
           if (!(caught instanceof ApiError)) return;
-          if (caught.status === 401) setScreen('join');
+          if (caught.status === 401) {
+            if (ssoEnabled) signedOut();
+            else setScreen('join');
+          }
           if (caught.status === 404) setScreen('missing');
         });
     };
@@ -121,14 +134,14 @@ function App() {
 
   async function dispatch(action: RoomAction) {
     if (!id) return;
-    const view = await sendAction(id, action);
+    const view = await sendAction(id, action, session.sessionId);
     if (!live.current) setRoom(view);
   }
 
-  if (screen === 'home') return <Home onEnter={enter} />;
-  if (screen === 'join' && id) return <Join id={id} onEnter={enter} />;
+  if (screen === 'home') return <Home session={session} onEnter={enter} />;
+  if (screen === 'join' && id) return <Join id={id} session={session} onEnter={enter} />;
   if (screen === 'room' && room)
-    return <Room room={room} connected={connected} onAction={dispatch} />;
+    return <Room room={room} connected={connected} signedIn={!!session.name} onAction={dispatch} />;
 
   return (
     <div className="entry-page">

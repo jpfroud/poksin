@@ -65,19 +65,19 @@ function deck(value: unknown): Deck {
   return { name, cards };
 }
 
-export function parseCreate(value: unknown) {
+export function parseCreate(value: unknown, verifiedName?: string) {
   const input = record(value);
-  const name = text(input, 'name', 'Votre prénom', 40);
+  const name = verifiedName ?? text(input, 'name', 'Votre prénom', 40);
   return {
     name,
     title: text(input, 'title', 'Le nom de la salle', 80, true) || `Salle de ${name}`,
   };
 }
 
-export function parseJoin(value: unknown) {
+export function parseJoin(value: unknown, verifiedName?: string) {
   const input = record(value);
   return {
-    name: text(input, 'name', 'Votre prénom', 40),
+    name: verifiedName ?? text(input, 'name', 'Votre prénom', 40),
     spectator: input.spectator === undefined ? false : flag(input.spectator),
     color: input.color === undefined ? undefined : color(input.color),
   };

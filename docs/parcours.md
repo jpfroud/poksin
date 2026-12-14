@@ -2,7 +2,13 @@
 
 L’animateur crée une salle et partage le lien. Les participants choisissent un nom et rejoignent la salle. Chacun peut sélectionner une carte ou saisir une valeur en privé. L’animateur révèle les votes au groupe, mène la discussion et enregistre la valeur retenue. [Parcours public TeamRetro](https://planning-poker.teamretro.com/faq/)
 
-La création, la participation et la reprise se font sans compte. La salle expire 90 jours après la dernière activité. [Conservation TeamRetro](https://help.teamretro.com/article/463-planning-poker-privacy-security)
+La création, la participation et la reprise restent possibles sans compte. La salle expire 90 jours après la dernière activité. [Conservation TeamRetro](https://help.teamretro.com/article/463-planning-poker-privacy-security)
+
+## Connexion facultative
+
+Quand le SSO est configuré, **Se connecter avec le SSO** apparaît sur l’accueil et sur l’invitation. Après la connexion, Poksin retrouve l’invitation et utilise le prénom fourni par l’organisation. Le participant peut toujours choisir d’observer la séance. En cas de refus ou de panne, il peut réessayer ou saisir un prénom pour continuer en invité.
+
+Sur un autre appareil, ouvrir le lien de la salle et se connecter avec le même compte restitue le siège, son rôle et son vote privé. Un prénom identique ne donne aucun droit. Les sièges invités restent liés à leur navigateur et distincts des sièges SSO. **Se déconnecter** ferme la session Poksin de ce navigateur. Une session ouverte auprès de l’organisation peut permettre une reconnexion immédiate.
 
 ## Critères d’acceptation du premier parcours
 
